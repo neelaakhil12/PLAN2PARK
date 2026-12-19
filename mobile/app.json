@@ -7,7 +7,7 @@
       "plantopark-seeker",
       "plantopark-owner"
     ],
-    "version": "1.0.5",
+    "version": "1.0.6",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -28,7 +28,7 @@
         "backgroundColor": "#0f172a"
       },
       "package": "com.plantopark.seeker",
-      "versionCode": 17,
+      "versionCode": 18,
       "permissions": [
         "android.permission.ACCESS_FINE_LOCATION",
         "android.permission.ACCESS_COARSE_LOCATION",

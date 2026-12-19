@@ -1,7 +1,14 @@
 const express = require('express');
 const router = express.Router();
 const SystemSetting = require('../models/SystemSetting');
+const ServiceWaitlist = require('../models/ServiceWaitlist');
 const { protect, adminOnly } = require('../middleware/auth');
+const {
+  getServiceAreasConfig,
+  normalizeCityPayload,
+  resolveCityInfo,
+  evaluateLocationAccess,
+} = require('../utils/serviceAreas');
 
 const DEFAULT_SUPPORT_SETTINGS = {
   supportEmail: 'plantopark@gmail.com',
@@ -138,6 +145,137 @@ router.put('/cancellation-rules', protect, adminOnly, async (req, res) => {
       message: `Cancellation grace window updated to ${minutes} minutes.`,
       postCheckInGraceMinutes: minutes,
     });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// ─── SERVICE AREAS & CITY GEOFENCING ──────────────────────────────────────────
+
+// @desc    Get active launch cities, mode (selected_cities / all_india), and presets
+// @route   GET /api/settings/service-areas
+// @access  Public
+router.get('/service-areas', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  try {
+    const config = await getServiceAreasConfig();
+    res.json(config);
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// @desc    Check if a coordinate or city name is allowed under current service area rules
+// @route   GET /api/settings/service-areas/check?lat=...&lng=...&city=...
+// @access  Public
+router.get('/service-areas/check', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  try {
+    const { lat, lng, city } = req.query;
+    const result = await evaluateLocationAccess({ lat, lng, city });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ allowed: true, message: err.message });
+  }
+});
+
+// @desc    Update launch cities, per-city radius, and All Over India toggle (Admin)
+// @route   PUT /api/settings/service-areas
+// @access  Private (Admin)
+router.put('/service-areas', protect, adminOnly, async (req, res) => {
+  try {
+    const { mode, strictPreLoginBlock, cities } = req.body;
+    const normalizedMode = mode === 'all_india' ? 'all_india' : 'selected_cities';
+    const cleanCities = Array.isArray(cities)
+      ? cities.map(normalizeCityPayload).filter((c) => c.name && !isNaN(c.lat) && !isNaN(c.lng))
+      : [];
+
+    if (normalizedMode === 'selected_cities' && cleanCities.length === 0) {
+      return res.status(400).json({ message: 'Please keep at least one city in Selected Cities mode.' });
+    }
+
+    const updatedValue = {
+      mode: normalizedMode,
+      strictPreLoginBlock: strictPreLoginBlock !== false,
+      cities: cleanCities,
+    };
+
+    await SystemSetting.findOneAndUpdate(
+      { key: 'service_areas' },
+      {
+        value: updatedValue,
+        description: 'Active launch cities, service radii, and All-Over-India mode toggle',
+      },
+      { upsert: true, new: true }
+    );
+
+    const fresh = await getServiceAreasConfig();
+    res.json({
+      message:
+        normalizedMode === 'all_india'
+          ? 'Platform opened All Over India!'
+          : `Service areas updated (${cleanCities.filter((c) => c.isActive).length} active cities).`,
+      ...fresh,
+    });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// @desc    Resolve any Indian city name to center coordinates & recommended radius (Admin)
+// @route   POST /api/settings/service-areas/resolve-city
+// @access  Private (Admin)
+router.post('/service-areas/resolve-city', protect, adminOnly, async (req, res) => {
+  try {
+    const { cityName } = req.body;
+    if (!cityName || !String(cityName).trim()) {
+      return res.status(400).json({ message: 'City name is required' });
+    }
+    const resolved = await resolveCityInfo(cityName);
+    if (!resolved) {
+      return res.status(404).json({ message: `Could not locate "${cityName}". Try entering exact city name.` });
+    }
+    res.json(resolved);
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// @desc    Submit a "Coming Soon - Notify Me" request from an unsupported city
+// @route   POST /api/settings/service-waitlist
+// @access  Public
+router.post('/service-waitlist', async (req, res) => {
+  try {
+    const { city, contact, name, lat, lng, source } = req.body;
+    if (!contact || !String(contact).trim()) {
+      return res.status(400).json({ message: 'Phone number or email is required.' });
+    }
+    const entry = await ServiceWaitlist.create({
+      city: String(city || 'Unknown City').trim(),
+      contact: String(contact).trim(),
+      name: String(name || '').trim(),
+      lat: lat ? Number(lat) : null,
+      lng: lng ? Number(lng) : null,
+      source: source === 'website' ? 'website' : 'mobile',
+    });
+    res.status(201).json({ message: `We'll notify you as soon as PlanToPark launches in ${entry.city}!`, entry });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// @desc    Get Coming Soon waitlist demand grouped & listed for Admin
+// @route   GET /api/settings/service-waitlist
+// @access  Private (Admin)
+router.get('/service-waitlist', protect, adminOnly, async (req, res) => {
+  try {
+    const entries = await ServiceWaitlist.find().sort({ createdAt: -1 }).limit(100);
+    const cityCounts = {};
+    entries.forEach((e) => {
+      const c = e.city || 'Unknown';
+      cityCounts[c] = (cityCounts[c] || 0) + 1;
+    });
+    res.json({ entries, cityCounts });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }

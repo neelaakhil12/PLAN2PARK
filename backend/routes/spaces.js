@@ -11,6 +11,7 @@ const {
   googleReverseGeocode,
   extractCoordsFromMapsInput,
 } = require('../utils/googleGeocode');
+const { evaluateLocationAccess } = require('../utils/serviceAreas');
 
 // ─── Local Disk Storage Setup (Self-hosted on AWS Server) ──────────────────────
 const uploadsDir = path.join(__dirname, '../uploads');
@@ -327,6 +328,19 @@ router.post('/', protect, ownerOnly, upload.any(), async (req, res) => {
     if (!finalLat || !finalLng || isNaN(finalLat) || isNaN(finalLng)) {
       finalLat = 17.313;
       finalLng = 78.545;
+    }
+
+    // Enforce Admin-configured City Geofencing on new spot listings
+    const areaCheck = await evaluateLocationAccess({
+      lat: finalLat,
+      lng: finalLng,
+      city: finalCity,
+    });
+    if (!areaCheck.allowed) {
+      const activeNames = (areaCheck.activeCities || []).map((c) => c.name).join(', ') || 'Hyderabad';
+      return res.status(400).json({
+        message: `Coming Soon! Currently we accept parking spot listings only in: ${activeNames}. Your spot appears to be in ${areaCheck.detectedCity || finalCity || 'an unsupported city'}.`,
+      });
     }
 
     const space = new ParkingSpace({

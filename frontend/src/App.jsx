@@ -3,6 +3,7 @@ import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'r
 import { AuthProvider, AuthContext } from './context/AuthContext';
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
+import CityAvailabilityBanner from './components/CityAvailabilityBanner';
 import Home from './pages/Home';
 
 import SeekerLogin from './pages/SeekerLogin';
@@ -90,6 +91,7 @@ const AppContent = () => {
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 w-full max-w-full overflow-x-hidden">
+      {showNavbar && <CityAvailabilityBanner />}
       {showNavbar && <Navbar />}
       <main className="flex-grow w-full max-w-full overflow-x-hidden">
         <Routes>

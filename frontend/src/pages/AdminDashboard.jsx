@@ -173,6 +173,120 @@ const AdminDashboard = () => {
   const [savingGraceMinutes, setSavingGraceMinutes] = useState(false);
   const [graceSuccess, setGraceSuccess] = useState(false);
 
+  const [serviceAreas, setServiceAreas] = useState({
+    mode: 'selected_cities',
+    strictPreLoginBlock: true,
+    cities: [
+      { id: 'hyderabad', name: 'Hyderabad', state: 'Telangana', lat: 17.385044, lng: 78.486671, radiusKm: 45, isActive: true },
+    ],
+    presets: [],
+  });
+  const [savingServiceAreas, setSavingServiceAreas] = useState(false);
+  const [serviceAreasSuccess, setServiceAreasSuccess] = useState(false);
+  const [newCityQuery, setNewCityQuery] = useState('');
+  const [resolvingCity, setResolvingCity] = useState(false);
+  const [serviceWaitlist, setServiceWaitlist] = useState({ entries: [], cityCounts: {} });
+
+  const fetchServiceAreas = async () => {
+    try {
+      const res = await fetch(`${API_URL}/settings/service-areas`);
+      if (res.ok) {
+        const data = await res.json();
+        setServiceAreas(prev => ({
+          ...prev,
+          mode: data.mode || 'selected_cities',
+          strictPreLoginBlock: data.strictPreLoginBlock !== false,
+          cities: Array.isArray(data.cities) ? data.cities : prev.cities,
+          presets: Array.isArray(data.presets) ? data.presets : prev.presets,
+        }));
+      }
+      const wRes = await fetch(`${API_URL}/settings/service-waitlist`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (wRes.ok) {
+        setServiceWaitlist(await wRes.json());
+      }
+    } catch (e) {
+      console.error('Fetch service areas error:', e);
+    }
+  };
+
+  const handleSaveServiceAreas = async (e) => {
+    if (e) e.preventDefault();
+    setSavingServiceAreas(true);
+    try {
+      const res = await fetch(`${API_URL}/settings/service-areas`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          mode: serviceAreas.mode,
+          strictPreLoginBlock: serviceAreas.strictPreLoginBlock,
+          cities: serviceAreas.cities,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setServiceAreasSuccess(true);
+        setTimeout(() => setServiceAreasSuccess(false), 3500);
+      } else {
+        alert(data.message || 'Failed to save service area settings');
+      }
+    } catch (err) {
+      alert('Error updating service areas: ' + err.message);
+    } finally {
+      setSavingServiceAreas(false);
+    }
+  };
+
+  const handleAddPresetCity = (preset) => {
+    setServiceAreas(prev => {
+      const exists = prev.cities.find(c => c.id === preset.id || c.name.toLowerCase() === preset.name.toLowerCase());
+      if (exists) {
+        return {
+          ...prev,
+          cities: prev.cities.map(c =>
+            (c.id === preset.id || c.name.toLowerCase() === preset.name.toLowerCase())
+              ? { ...c, isActive: true }
+              : c
+          ),
+        };
+      }
+      return {
+        ...prev,
+        cities: [...prev.cities, { ...preset, isActive: true }],
+      };
+    });
+  };
+
+  const handleFindAndAddCity = async () => {
+    if (!newCityQuery.trim()) return;
+    setResolvingCity(true);
+    try {
+      const res = await fetch(`${API_URL}/settings/service-areas/resolve-city`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ cityName: newCityQuery.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.message || 'Could not locate that city.');
+        return;
+      }
+      handleAddPresetCity(data);
+      setNewCityQuery('');
+    } catch (err) {
+      alert('Failed to find city: ' + err.message);
+    } finally {
+      setResolvingCity(false);
+    }
+  };
+
   const fetchCancellationRules = async () => {
     try {
       const res = await fetch(`${API_URL}/settings/cancellation-rules`);
@@ -856,6 +970,7 @@ const AdminDashboard = () => {
       if (rFaqs && rFaqs.ok) setFaqs(await rFaqs.json());
       fetchSupportSettings();
       fetchCancellationRules();
+      fetchServiceAreas();
 
       // Fetch wallet payouts, commission & owner revenue summary
       try {
@@ -1751,6 +1866,301 @@ const AdminDashboard = () => {
                         </button>
                       </div>
                     </form>
+                  </div>
+
+                  {/* ── CITY LAUNCH, RADIUS GEOFENCING & ALL-OVER-INDIA CONTROLS ── */}
+                  <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-sm space-y-6">
+                    <div className="border-b border-slate-100 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
+                          <MapPin className="h-5 w-5 text-emerald-500" />
+                          🌍 City Launch, Geofencing &amp; &quot;Coming Soon&quot; Control
+                        </h3>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          Control which cities can access PlanToPark before login. Set specific cities with custom radius (e.g. Whole Hyderabad) or open All Over India anytime.
+                        </p>
+                      </div>
+                      {serviceAreasSuccess && (
+                        <span className="px-3 py-1 rounded-full text-xs font-black bg-emerald-50 text-emerald-700 border border-emerald-200 animate-fadeIn">
+                          ✓ Service Cities Updated Live!
+                        </span>
+                      )}
+                    </div>
+
+                    <form onSubmit={handleSaveServiceAreas} className="space-y-6">
+                      {/* Launch Mode Switcher */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <button
+                          type="button"
+                          onClick={() => setServiceAreas(prev => ({ ...prev, mode: 'selected_cities' }))}
+                          className={`text-left p-5 rounded-2xl border-2 transition-all cursor-pointer ${
+                            serviceAreas.mode === 'selected_cities'
+                              ? 'border-emerald-500 bg-emerald-50/70 shadow-sm'
+                              : 'border-slate-200 bg-slate-50 hover:bg-white'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between mb-1.5">
+                            <span className="text-sm font-black text-slate-900">🏙️ Selected Cities Only</span>
+                            <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                              serviceAreas.mode === 'selected_cities' ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-600'
+                            }`}>
+                              {serviceAreas.mode === 'selected_cities' ? 'Active Mode' : 'Select'}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-600 leading-relaxed">
+                            Only users within your selected cities &amp; radius (e.g. Whole Hyderabad) can proceed. Users in other cities (e.g. Bengaluru) see <strong>Coming Soon</strong>.
+                          </p>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setServiceAreas(prev => ({ ...prev, mode: 'all_india' }))}
+                          className={`text-left p-5 rounded-2xl border-2 transition-all cursor-pointer ${
+                            serviceAreas.mode === 'all_india'
+                              ? 'border-indigo-500 bg-indigo-50/70 shadow-sm'
+                              : 'border-slate-200 bg-slate-50 hover:bg-white'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between mb-1.5">
+                            <span className="text-sm font-black text-slate-900">🇮🇳 All Over India (Open Everywhere)</span>
+                            <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                              serviceAreas.mode === 'all_india' ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-600'
+                            }`}>
+                              {serviceAreas.mode === 'all_india' ? 'Active Mode' : 'Select'}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-600 leading-relaxed">
+                            Removes city restrictions everywhere. Anyone across India can install, register, list spots, and book without any Coming Soon block.
+                          </p>
+                        </button>
+                      </div>
+
+                      {serviceAreas.mode === 'selected_cities' && (
+                        <>
+                          {/* Strict Block vs Soft Mode */}
+                          <div className="bg-amber-50/70 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div>
+                              <p className="text-xs font-black text-amber-900 flex items-center gap-1.5">
+                                🔒 Pre-Login Gate Behaviour in Unsupported Cities
+                              </p>
+                              <p className="text-[11px] text-amber-800 mt-0.5">
+                                <strong>Strict Block ON:</strong> Users outside active cities cannot pass the Coming Soon screen before Login. (Turn OFF temporarily if Google Play reviewers need to test from USA).
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setServiceAreas(prev => ({ ...prev, strictPreLoginBlock: !prev.strictPreLoginBlock }))}
+                              className={`shrink-0 px-4 py-2 rounded-xl text-xs font-black border transition-all cursor-pointer ${
+                                serviceAreas.strictPreLoginBlock
+                                  ? 'bg-rose-600 text-white border-rose-600'
+                                  : 'bg-emerald-600 text-white border-emerald-600'
+                              }`}
+                            >
+                              {serviceAreas.strictPreLoginBlock ? '🔒 Strict Pre-Login Block: ON' : '🪧 Soft Banner (Allow Explore): ON'}
+                            </button>
+                          </div>
+
+                          {/* Quick Preset Cities */}
+                          <div className="space-y-2">
+                            <label className="text-xs font-black text-slate-700 uppercase tracking-wider">
+                              ⚡ Quick-Add Major Cities (Click to Add Whole City)
+                            </label>
+                            <div className="flex flex-wrap gap-2">
+                              {(serviceAreas.presets && serviceAreas.presets.length > 0 ? serviceAreas.presets : [
+                                { id: 'hyderabad', name: 'Hyderabad', state: 'Telangana', lat: 17.385044, lng: 78.486671, radiusKm: 45 },
+                                { id: 'bengaluru', name: 'Bengaluru', state: 'Karnataka', lat: 12.971599, lng: 77.594566, radiusKm: 40 },
+                                { id: 'vijayawada', name: 'Vijayawada', state: 'Andhra Pradesh', lat: 16.506174, lng: 80.648015, radiusKm: 25 },
+                                { id: 'visakhapatnam', name: 'Visakhapatnam', state: 'Andhra Pradesh', lat: 17.686816, lng: 83.218482, radiusKm: 30 },
+                                { id: 'chennai', name: 'Chennai', state: 'Tamil Nadu', lat: 13.082680, lng: 80.270718, radiusKm: 40 },
+                                { id: 'mumbai', name: 'Mumbai', state: 'Maharashtra', lat: 19.075984, lng: 72.877656, radiusKm: 45 },
+                                { id: 'delhi_ncr', name: 'Delhi NCR', state: 'Delhi', lat: 28.613939, lng: 77.209021, radiusKm: 50 },
+                                { id: 'pune', name: 'Pune', state: 'Maharashtra', lat: 18.520430, lng: 73.856744, radiusKm: 35 },
+                              ]).map(preset => {
+                                const alreadyAdded = serviceAreas.cities.some(
+                                  c => c.id === preset.id || c.name.toLowerCase() === preset.name.toLowerCase()
+                                );
+                                return (
+                                  <button
+                                    key={preset.id}
+                                    type="button"
+                                    onClick={() => handleAddPresetCity(preset)}
+                                    className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border transition-all cursor-pointer ${
+                                      alreadyAdded
+                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                                        : 'bg-white text-slate-700 border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/40'
+                                    }`}
+                                  >
+                                    {alreadyAdded ? `✓ ${preset.name}` : `+ ${preset.name} (${preset.radiusKm} km)`}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          {/* Custom City Search */}
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            <input
+                              type="text"
+                              value={newCityQuery}
+                              onChange={(e) => setNewCityQuery(e.target.value)}
+                              placeholder="Type any city name to add (e.g. Guntur, Karimnagar, Mysore)..."
+                              className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-800 focus:outline-none focus:border-indigo-500"
+                            />
+                            <button
+                              type="button"
+                              onClick={handleFindAndAddCity}
+                              disabled={resolvingCity || !newCityQuery.trim()}
+                              className="bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-extrabold px-5 py-2.5 rounded-xl text-xs cursor-pointer shrink-0"
+                            >
+                              {resolvingCity ? 'Finding City...' : '+ Find & Add City'}
+                            </button>
+                          </div>
+
+                          {/* Configured Cities Table/List */}
+                          <div className="space-y-3">
+                            <label className="text-xs font-black text-slate-700 uppercase tracking-wider">
+                              📍 Configured Cities &amp; Editable Coverage Radius
+                            </label>
+                            {serviceAreas.cities.map((cityItem, idx) => (
+                              <div
+                                key={cityItem.id || idx}
+                                className={`rounded-2xl p-4 border transition-all flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+                                  cityItem.isActive ? 'bg-white border-emerald-200 shadow-xs' : 'bg-slate-50 border-slate-200 opacity-75'
+                                }`}
+                              >
+                                <div className="space-y-1">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <span className="text-sm font-black text-slate-900">{cityItem.name}</span>
+                                    {cityItem.state && (
+                                      <span className="text-[11px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md">
+                                        {cityItem.state}
+                                      </span>
+                                    )}
+                                    <span className={`text-[10px] font-black px-2 py-0.5 rounded-full uppercase ${
+                                      cityItem.isActive ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'
+                                    }`}>
+                                      {cityItem.isActive ? 'LIVE' : 'PAUSED'}
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] text-slate-400 font-mono">
+                                    Center: {Number(cityItem.lat).toFixed(4)}, {Number(cityItem.lng).toFixed(4)}
+                                  </p>
+                                </div>
+
+                                <div className="flex items-center gap-3 flex-wrap">
+                                  {/* Radius input */}
+                                  <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5">
+                                    <span className="text-[11px] font-bold text-slate-500">Radius:</span>
+                                    <input
+                                      type="number"
+                                      min="1"
+                                      max="500"
+                                      value={cityItem.radiusKm}
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        setServiceAreas(prev => ({
+                                          ...prev,
+                                          cities: prev.cities.map((c, i) => i === idx ? { ...c, radiusKm: val } : c),
+                                        }));
+                                      }}
+                                      className="w-16 bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-black text-slate-800 text-center"
+                                    />
+                                    <span className="text-xs font-bold text-slate-600">km</span>
+                                  </div>
+
+                                  {/* Quick Radius chips */}
+                                  <div className="flex items-center gap-1">
+                                    {[25, 45, 60].map(r => (
+                                      <button
+                                        key={r}
+                                        type="button"
+                                        onClick={() => {
+                                          setServiceAreas(prev => ({
+                                            ...prev,
+                                            cities: prev.cities.map((c, i) => i === idx ? { ...c, radiusKm: r } : c),
+                                          }));
+                                        }}
+                                        className={`px-2 py-1 rounded-lg text-[10px] font-extrabold border cursor-pointer ${
+                                          Number(cityItem.radiusKm) === r
+                                            ? 'bg-indigo-600 text-white border-indigo-600'
+                                            : 'bg-white text-slate-600 border-slate-200'
+                                        }`}
+                                      >
+                                        {r}km
+                                      </button>
+                                    ))}
+                                  </div>
+
+                                  {/* Toggle Active */}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setServiceAreas(prev => ({
+                                        ...prev,
+                                        cities: prev.cities.map((c, i) => i === idx ? { ...c, isActive: !c.isActive } : c),
+                                      }));
+                                    }}
+                                    className={`px-3 py-1.5 rounded-xl text-xs font-black border cursor-pointer ${
+                                      cityItem.isActive
+                                        ? 'bg-emerald-500 text-white border-emerald-500'
+                                        : 'bg-slate-200 text-slate-700 border-slate-300'
+                                    }`}
+                                  >
+                                    {cityItem.isActive ? 'Enabled' : 'Disabled'}
+                                  </button>
+
+                                  {/* Remove */}
+                                  {serviceAreas.cities.length > 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setServiceAreas(prev => ({
+                                          ...prev,
+                                          cities: prev.cities.filter((_, i) => i !== idx),
+                                        }));
+                                      }}
+                                      className="p-2 rounded-xl text-rose-500 hover:bg-rose-50 cursor-pointer"
+                                      title="Remove City"
+                                    >
+                                      <Trash2 className="h-4 w-4" />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </>
+                      )}
+
+                      <div className="flex justify-end">
+                        <button
+                          type="submit"
+                          disabled={savingServiceAreas}
+                          className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-extrabold px-6 py-3 rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-emerald-600/25 transition-all cursor-pointer"
+                        >
+                          {savingServiceAreas ? 'Saving City Settings...' : '💾 Save City & Geofencing Settings'}
+                        </button>
+                      </div>
+                    </form>
+
+                    {/* Coming Soon Demand / Waitlist Summary */}
+                    {Object.keys(serviceWaitlist.cityCounts || {}).length > 0 && (
+                      <div className="border-t border-slate-100 pt-4 space-y-2">
+                        <p className="text-xs font-black text-slate-700 uppercase tracking-wider">
+                          🔔 &quot;Coming Soon&quot; Launch Requests from Users
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {Object.entries(serviceWaitlist.cityCounts).map(([cityName, count]) => (
+                            <span
+                              key={cityName}
+                              className="px-3 py-1.5 rounded-xl text-xs font-extrabold bg-indigo-50 text-indigo-700 border border-indigo-200"
+                            >
+                              {cityName}: {count} {count === 1 ? 'request' : 'requests'}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
