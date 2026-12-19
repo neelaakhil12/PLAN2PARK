@@ -80,10 +80,10 @@
       "expo-font",
       "expo-web-browser"
     ],
-    "owner": "student222",
+    "owner": "akhil129",
     "extra": {
       "eas": {
-        "projectId": "ad324aed-de05-42a9-9ff0-181eb91191dd"
+        "projectId": "d1facc8c-c91c-477a-9092-5011a9473034"
       }
     }
   }
