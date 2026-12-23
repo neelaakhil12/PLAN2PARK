@@ -1,6 +1,7 @@
 import React, { useEffect, useContext } from 'react';
-import { View, Platform } from 'react-native';
+import { View, Platform, AppState } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import * as Updates from 'expo-updates';
 import { NavigationContainer, useNavigationContainerRef } from '@react-navigation/native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, AuthContext } from './src/context/AuthContext';
@@ -18,6 +19,39 @@ import { getBaseApiUrl, COMMON_HEADERS } from './src/config/api';
 function AppContent() {
   const navigationRef = useNavigationContainerRef();
   const { token } = useContext(AuthContext);
+
+  useEffect(() => {
+    // 0. Automatic Over-The-Air (OTA) Update checker for instant UI & JS updates without Play Store rebuild
+    if (Platform.OS === 'web' || __DEV__) return;
+
+    let checkingOta = false;
+    const checkAndApplyOtaUpdate = async () => {
+      if (checkingOta || !Updates.isEnabled) return;
+      checkingOta = true;
+      try {
+        const update = await Updates.checkForUpdateAsync();
+        if (update.isAvailable) {
+          await Updates.fetchUpdateAsync();
+          await Updates.reloadAsync();
+        }
+      } catch (e) {
+        // Silent fallback: continue running cached bundle if offline or check fails
+      } finally {
+        checkingOta = false;
+      }
+    };
+
+    checkAndApplyOtaUpdate();
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        checkAndApplyOtaUpdate();
+      }
+    });
+
+    return () => {
+      if (appStateSub && appStateSub.remove) appStateSub.remove();
+    };
+  }, []);
 
   useEffect(() => {
     // 1. Initialize notification channels and request OS permissions explicitly on startup
