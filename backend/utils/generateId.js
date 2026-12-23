@@ -2,14 +2,14 @@ const User = require('../models/User');
 
 /**
  * Generate Customer Unique ID like GoDaddy customer ID:
- * - Place Owner: OW + 6 random digits (e.g. OW089192)
+ * - Space Owner: SO + 6 random digits (e.g. SO089192)
  * - Parking Seeker: PS + 6 random digits (e.g. PS012456)
  * @param {'owner'|'seeker'} role
  * @returns {Promise<string>}
  */
 async function generateUniqueId(role) {
   const isOwner = role === 'owner';
-  const prefix = isOwner ? 'OW' : 'PS';
+  const prefix = isOwner ? 'SO' : 'PS';
 
   let attempts = 0;
   while (attempts < 100) {
@@ -33,7 +33,7 @@ async function generateUniqueId(role) {
 /**
  * Migrate all existing users who have old IDs (PO..., VO...) or missing IDs
  * to the new GoDaddy-style format:
- * - Owner: OW + 6 random digits
+ * - Owner: SO + 6 random digits
  * - Seeker: PS + 6 random digits
  * @returns {Promise<{ ownerCount: number, seekerCount: number }>}
  */
@@ -44,9 +44,9 @@ async function migrateAllToNewUniqueIds() {
 
   for (const user of users) {
     const isOwner = user.role === 'owner';
-    const targetPrefix = isOwner ? 'OW' : 'PS';
+    const targetPrefix = isOwner ? 'SO' : 'PS';
 
-    // If missing or has legacy prefix (PO, VO, SO) or wrong length
+    // If missing or has legacy prefix (PO, VO, OW) or wrong length
     const needsUpdate =
       !user.uniqueId ||
       !user.uniqueId.startsWith(targetPrefix) ||

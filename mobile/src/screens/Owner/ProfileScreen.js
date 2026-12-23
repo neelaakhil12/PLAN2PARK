@@ -174,7 +174,7 @@ function ProfileScreenInner() {
           {/* Owner Unique ID matching Admin Panel */}
           <View style={styles.customerIdChip}>
             <Text style={styles.customerIdLabel}>OWNER ID</Text>
-            <Text style={styles.customerIdValue}>{user?.uniqueId || 'OW000000'}</Text>
+            <Text style={styles.customerIdValue}>{user?.uniqueId || 'SO000000'}</Text>
           </View>
 
           <View style={[styles.roleTag, isStorageOwner && { backgroundColor: 'rgba(245, 158, 11, 0.15)', borderColor: '#f59e0b' }]}>

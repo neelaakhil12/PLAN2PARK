@@ -144,7 +144,7 @@ router.post('/google/login', async (req, res) => {
       });
     }
 
-    const expectedPrefix = user.role === 'owner' ? 'OW' : 'PS';
+    const expectedPrefix = user.role === 'owner' ? 'SO' : 'PS';
     if (!user.uniqueId || !user.uniqueId.startsWith(expectedPrefix) || user.uniqueId.length !== 8) {
       user.uniqueId = await generateUniqueId(user.role);
       await user.save();
@@ -298,7 +298,7 @@ router.post('/apple/login', async (req, res) => {
       });
     }
 
-    const expectedPrefix = user.role === 'owner' ? 'OW' : 'PS';
+    const expectedPrefix = user.role === 'owner' ? 'SO' : 'PS';
     if (!user.uniqueId || !user.uniqueId.startsWith(expectedPrefix) || user.uniqueId.length !== 8) {
       user.uniqueId = await generateUniqueId(user.role);
       await user.save();
@@ -575,7 +575,7 @@ router.post('/owner/login', async (req, res) => {
       return res.status(401).json({ message: 'Invalid email or password' });
     }
 
-    if (!user.uniqueId || !user.uniqueId.startsWith('OW') || user.uniqueId.length !== 8) {
+    if (!user.uniqueId || !user.uniqueId.startsWith('SO') || user.uniqueId.length !== 8) {
       user.uniqueId = await generateUniqueId('owner');
       await user.save();
     }
@@ -771,7 +771,7 @@ router.get('/profile', async (req, res) => {
       const user = await User.findById(decoded.id).select('-password');
       if (user) {
         if (user.role === 'owner' || user.role === 'seeker') {
-          const expectedPrefix = user.role === 'owner' ? 'OW' : 'PS';
+          const expectedPrefix = user.role === 'owner' ? 'SO' : 'PS';
           if (!user.uniqueId || !user.uniqueId.startsWith(expectedPrefix) || user.uniqueId.length !== 8) {
             user.uniqueId = await generateUniqueId(user.role);
             await user.save();

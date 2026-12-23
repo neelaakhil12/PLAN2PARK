@@ -13,7 +13,7 @@ async function run() {
   await mongoose.connect(mongoUri);
   console.log('Connected to MongoDB.');
 
-  console.log('Migrating all user uniqueIds to OW (Owner) and PS (Seeker) with 6 random digits...');
+  console.log('Migrating all user uniqueIds to SO (Space Owner) and PS (Seeker) with 6 random digits...');
   const result = await migrateAllToNewUniqueIds();
   console.log('Migration finished successfully!');
   console.log('Owners migrated:', result.ownerCount);

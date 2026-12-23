@@ -2965,7 +2965,7 @@ const AdminDashboard = () => {
                                       </td>
                                       <td className="px-6 py-4">
                                         <span className="px-2.5 py-1 rounded-lg text-xs font-mono font-bold bg-amber-50 text-amber-700 border border-amber-200">
-                                          {owner.uniqueId || 'OW000000'}
+                                          {owner.uniqueId || 'SO000000'}
                                         </span>
                                       </td>
                                       <td className="px-6 py-4 text-slate-600 text-xs font-mono">
@@ -4261,7 +4261,7 @@ const AdminDashboard = () => {
                                         ? 'bg-amber-50 text-amber-700 border border-amber-200'
                                         : 'bg-blue-50 text-blue-700 border border-blue-200'
                                     }`}>
-                                      {u.uniqueId || (u.role === 'owner' ? 'OW000000' : 'PS000000')}
+                                      {u.uniqueId || (u.role === 'owner' ? 'SO000000' : 'PS000000')}
                                     </span>
                                   </td>
                                   <td className="px-6 py-4 text-slate-600 text-xs font-mono">{u.contact || 'No phone'}</td>
@@ -4447,7 +4447,7 @@ const AdminDashboard = () => {
                                     ? 'bg-amber-50 text-amber-700 border border-amber-200'
                                     : 'bg-blue-50 text-blue-700 border border-blue-200'
                                 }`}>
-                                  {u.uniqueId || (isOwnerUser ? 'OW000000' : 'PS000000')}
+                                  {u.uniqueId || (isOwnerUser ? 'SO000000' : 'PS000000')}
                                 </span>
                                 <StatusBadge status={u.status} />
                               </div>
@@ -4948,7 +4948,7 @@ const AdminDashboard = () => {
                                             ? 'bg-amber-50 text-amber-700 border border-amber-200'
                                             : 'bg-blue-50 text-blue-700 border border-blue-200'
                                         }`}>
-                                          {u.uniqueId || (isOwnerUser ? 'OW000000' : 'PS000000')}
+                                          {u.uniqueId || (isOwnerUser ? 'SO000000' : 'PS000000')}
                                         </span>
                                       </td>
                                       <td className="px-5 py-4 text-xs text-slate-700 font-semibold whitespace-nowrap">
@@ -5035,7 +5035,7 @@ const AdminDashboard = () => {
                                 <h3 className="font-black text-slate-900 text-xl">{owner.name}</h3>
                                 <StatusBadge status={owner.status} />
                                 <span className="px-2.5 py-0.5 rounded text-xs font-mono font-bold bg-amber-50 text-amber-700 border border-amber-200">
-                                  ID: {owner.uniqueId || 'OW000000'}
+                                  ID: {owner.uniqueId || 'SO000000'}
                                 </span>
                               </div>
                               <p className="text-xs text-slate-500 mt-1">
@@ -5284,7 +5284,7 @@ const AdminDashboard = () => {
                                     <div>
                                       <h4 className="font-extrabold text-slate-900 text-base leading-tight">{owner.name}</h4>
                                       <span className="inline-block mt-0.5 px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-50 text-amber-700 border border-amber-200">
-                                        ID: {owner.uniqueId || 'OW000000'}
+                                        ID: {owner.uniqueId || 'SO000000'}
                                       </span>
                                     </div>
                                   </div>
@@ -5434,7 +5434,7 @@ const AdminDashboard = () => {
                                 <h3 className="font-black text-slate-900 text-xl">{owner.name}</h3>
                                 <StatusBadge status={owner.status} />
                                 <span className="px-2.5 py-0.5 rounded text-xs font-mono font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                  ID: {owner.uniqueId || 'OW000000'}
+                                  ID: {owner.uniqueId || 'SO000000'}
                                 </span>
                               </div>
                               <p className="text-xs text-slate-500 mt-1">
@@ -5662,7 +5662,7 @@ const AdminDashboard = () => {
                                     <div>
                                       <h4 className="font-extrabold text-slate-900 text-base leading-tight">{owner.name}</h4>
                                       <span className="inline-block mt-0.5 px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                        ID: {owner.uniqueId || 'OW000000'}
+                                        ID: {owner.uniqueId || 'SO000000'}
                                       </span>
                                     </div>
                                   </div>
