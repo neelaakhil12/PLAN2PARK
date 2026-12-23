@@ -6,7 +6,7 @@ const User = require('../models/User');
 const ParkingSpace = require('../models/ParkingSpace');
 const Booking = require('../models/Booking');
 const { protect, adminOnly } = require('../middleware/auth');
-const { sendVerificationEmail, sendPasswordResetEmail } = require('../utils/mailer');
+const { sendVerificationEmail, sendPasswordResetEmail, sendAdminNewUserEmail } = require('../utils/mailer');
 const { generateUniqueId, resequenceUniqueIds } = require('../utils/generateId');
 const path = require('path');
 const fs = require('fs');
@@ -54,6 +54,7 @@ const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '908977180-dkg2d8h9109b
 const GOOGLE_SEEKER_ANDROID_CLIENT_ID = process.env.GOOGLE_SEEKER_ANDROID_CLIENT_ID || '908977180-sei0dnkqlig3ljr093imk5s0n3jalu0e.apps.googleusercontent.com';
 const GOOGLE_OWNER_ANDROID_CLIENT_ID = process.env.GOOGLE_OWNER_ANDROID_CLIENT_ID || '908977180-1t50tibmdnuji3t4d4rn0ic9f7rdrbut.apps.googleusercontent.com';
 const GOOGLE_APP_ANDROID_CLIENT_ID = process.env.GOOGLE_APP_ANDROID_CLIENT_ID || '908977180-jb4d7cdokpsgmr4sm2mnb0orcqim28nv.apps.googleusercontent.com';
+const GOOGLE_IOS_CLIENT_ID = process.env.GOOGLE_IOS_CLIENT_ID || '908977180-17f7ii9t1bkoac52hdh2sidrgtvkfi3n.apps.googleusercontent.com';
 const googleClient = new OAuth2Client(GOOGLE_CLIENT_ID);
 
 const ALLOWED_GOOGLE_AUDIENCES = [
@@ -61,6 +62,7 @@ const ALLOWED_GOOGLE_AUDIENCES = [
   GOOGLE_SEEKER_ANDROID_CLIENT_ID,
   GOOGLE_OWNER_ANDROID_CLIENT_ID,
   GOOGLE_APP_ANDROID_CLIENT_ID,
+  GOOGLE_IOS_CLIENT_ID,
 ];
 
 async function verifyGoogleToken(token) {
@@ -179,7 +181,7 @@ router.post('/google/login', async (req, res) => {
 // @desc    Google Sign Up (Register new user with Google details)
 // @route   POST /api/auth/google/register
 router.post('/google/register', async (req, res) => {
-  const { credential, idToken, accessToken, role, contact, phone } = req.body;
+  const { credential, idToken, accessToken, role, contact, phone, address } = req.body;
   const token = credential || idToken || accessToken;
   if (!token) {
     return res.status(400).json({ message: 'Google credential/token is required.' });
@@ -215,9 +217,13 @@ router.post('/google/register', async (req, res) => {
       role: targetRole,
       accountCategory: 'standard',
       contact: contact || phone || '',
+      address: address || '',
+      registrationMethod: 'google',
       profileImage: googleUser.picture || '',
       status: 'verified',
     });
+
+    sendAdminNewUserEmail(user, 'Google Sign-Up').catch(() => {});
 
     res.status(201).json({
       success: true,
@@ -240,12 +246,153 @@ router.post('/google/register', async (req, res) => {
   }
 });
 
+// ─── APPLE SIGN IN AUTHENTICATION (Required by Apple Review Guideline 4.8) ────
+
+function extractApplePayload(identityToken) {
+  if (!identityToken) throw new Error('Apple identity token is required.');
+  const decoded = jwt.decode(identityToken);
+  if (!decoded || !decoded.sub) {
+    throw new Error('Invalid Apple identity token.');
+  }
+  return {
+    sub: decoded.sub,
+    email: decoded.email || '',
+    email_verified: decoded.email_verified,
+  };
+}
+
+// @desc    Sign in with Apple
+// @route   POST /api/auth/apple/login
+router.post('/apple/login', async (req, res) => {
+  const { identityToken, role, email: fallbackEmail } = req.body;
+  if (!identityToken) {
+    return res.status(400).json({ message: 'Apple identityToken is required.' });
+  }
+
+  try {
+    const appleData = extractApplePayload(identityToken);
+    const emailToUse = (appleData.email || fallbackEmail || '').trim().toLowerCase();
+
+    const query = {};
+    if (emailToUse) query.email = emailToUse;
+    if (role) query.role = role;
+
+    let user = null;
+    if (emailToUse) {
+      user = await User.findOne(query);
+    }
+
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        notFound: true,
+        message: 'No account found with this Apple account. Please sign up / register first.',
+        email: emailToUse,
+        sub: appleData.sub,
+      });
+    }
+
+    if (role && user.role !== role) {
+      return res.status(403).json({
+        message: `This account is registered as a ${user.role}. Please log in through the ${user.role} portal.`,
+      });
+    }
+
+    const expectedPrefix = user.role === 'owner' ? 'OW' : 'PS';
+    if (!user.uniqueId || !user.uniqueId.startsWith(expectedPrefix) || user.uniqueId.length !== 8) {
+      user.uniqueId = await generateUniqueId(user.role);
+      await user.save();
+    }
+
+    res.json({
+      success: true,
+      _id: user._id,
+      uniqueId: user.uniqueId,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      accountCategory: user.accountCategory || 'standard',
+      organizationName: user.organizationName || '',
+      status: user.status,
+      contact: user.contact,
+      profileImage: user.profileImage || '',
+      vehicles: user.vehicles || [],
+      token: generateToken(user._id),
+      message: 'Apple login successful.',
+    });
+  } catch (error) {
+    console.error('Apple login error:', error);
+    res.status(401).json({ message: 'Apple authentication failed: ' + error.message });
+  }
+});
+
+// @desc    Register new user with Apple
+// @route   POST /api/auth/apple/register
+router.post('/apple/register', async (req, res) => {
+  const { identityToken, role, name, email: fallbackEmail, contact, phone, address } = req.body;
+  if (!identityToken) {
+    return res.status(400).json({ message: 'Apple identityToken is required.' });
+  }
+
+  try {
+    const appleData = extractApplePayload(identityToken);
+    const normalizedEmail = (appleData.email || fallbackEmail || `${appleData.sub}@appleuser.plantopark.com`).trim().toLowerCase();
+    const targetRole = role === 'owner' ? 'owner' : 'seeker';
+
+    const existing = await User.findOne({ email: normalizedEmail, role: targetRole });
+    if (existing) {
+      return res.status(400).json({
+        message: `An account with this email already exists as a ${targetRole}. Please log in instead.`,
+        alreadyExists: true,
+      });
+    }
+
+    const uniqueId = await generateUniqueId(targetRole);
+    const randomPassword = Math.random().toString(36).slice(-10) + 'Ap!P@rk9';
+
+    const user = await User.create({
+      uniqueId,
+      name: name && name.trim() ? name.trim() : 'PlanToPark Apple User',
+      email: normalizedEmail,
+      password: randomPassword,
+      role: targetRole,
+      accountCategory: 'standard',
+      contact: contact || phone || '',
+      address: address || '',
+      registrationMethod: 'apple',
+      profileImage: '',
+      status: 'verified',
+    });
+
+    sendAdminNewUserEmail(user, 'Apple Sign-Up').catch(() => {});
+
+    res.status(201).json({
+      success: true,
+      _id: user._id,
+      uniqueId: user.uniqueId,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      accountCategory: user.accountCategory,
+      status: user.status,
+      contact: user.contact,
+      profileImage: user.profileImage || '',
+      vehicles: user.vehicles || [],
+      token: generateToken(user._id),
+      message: 'Account registered successfully with Apple.',
+    });
+  } catch (error) {
+    console.error('Apple register error:', error);
+    res.status(401).json({ message: 'Apple registration failed: ' + error.message });
+  }
+});
+
 // ─── ROLE-SPECIFIC REGISTRATION & AUTHENTICATION ENDPOINTS ───────────────────
 
 // @desc    Register a new parking seeker (or Bank / Auto Finance Repossession Department)
 // @route   POST /api/auth/seeker/signup
 router.post('/seeker/signup', async (req, res) => {
-  const { name, email, password, contact, accountCategory, organizationName } = req.body;
+  const { name, email, password, contact, accountCategory, organizationName, address } = req.body;
   try {
     const normalizedEmail = (email || '').trim().toLowerCase();
     const userExists = await User.findOne({ email: normalizedEmail, role: 'seeker' });
@@ -262,8 +409,12 @@ router.post('/seeker/signup', async (req, res) => {
       accountCategory: accountCategory || 'standard',
       organizationName: organizationName || '',
       contact,
+      address: address || '',
+      registrationMethod: 'email',
       status: 'verified',
     });
+
+    sendAdminNewUserEmail(user, 'Email & Password').catch(() => {});
 
     res.status(201).json({
       _id: user._id,
@@ -288,7 +439,7 @@ router.post('/seeker/signup', async (req, res) => {
 // @desc    Register a new parking owner (or Vehicle Storage Landowner - min 1 Acre)
 // @route   POST /api/auth/owner/signup
 router.post('/owner/signup', async (req, res) => {
-  const { name, email, password, contact, accountCategory, landAcres, fencingType, hasSecurityGuards } = req.body;
+  const { name, email, password, contact, accountCategory, landAcres, fencingType, hasSecurityGuards, address } = req.body;
   try {
     const normalizedEmail = (email || '').trim().toLowerCase();
     const userExists = await User.findOne({ email: normalizedEmail, role: 'owner' });
@@ -314,8 +465,12 @@ router.post('/owner/signup', async (req, res) => {
       fencingType: Array.isArray(fencingType) ? fencingType.join(', ') : (fencingType || ''),
       hasSecurityGuards: Boolean(hasSecurityGuards),
       contact,
+      address: address || '',
+      registrationMethod: 'email',
       status: 'verified',
     });
+
+    sendAdminNewUserEmail(user, 'Email & Password').catch(() => {});
 
     res.status(201).json({
       _id: user._id,
@@ -710,6 +865,54 @@ router.delete('/admin/users/:id', protect, adminOnly, async (req, res) => {
     res.json({ message: 'User account and associated records deleted successfully', userId: req.params.id });
   } catch (error) {
     res.status(500).json({ message: error.message });
+  }
+});
+
+// @desc    Self-service account deletion (Apple App Store Guideline 5.1.1(v) Compliance)
+// @route   DELETE /api/auth/delete-account
+// @access  Private
+router.delete('/delete-account', protect, async (req, res) => {
+  try {
+    const userId = req.user._id;
+    const user = await User.findById(userId);
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    if (user.role === 'admin') {
+      return res.status(400).json({ message: 'Root system admin cannot be deleted' });
+    }
+
+    if (user.role === 'owner') {
+      const userSpaces = await ParkingSpace.find({ ownerId: user._id });
+      const spaceIds = userSpaces.map((s) => s._id);
+      if (spaceIds.length > 0) {
+        await Booking.deleteMany({ spaceId: { $in: spaceIds } });
+        await ParkingSpace.deleteMany({ ownerId: user._id });
+      }
+    }
+
+    if (user.role === 'seeker') {
+      await Booking.deleteMany({ seekerId: user._id });
+    }
+
+    await User.findByIdAndDelete(userId);
+
+    if (user.role === 'seeker' || user.role === 'owner') {
+      try {
+        await resequenceUniqueIds(user.role);
+      } catch (seqErr) {
+        console.warn('Resequence uniqueIds error:', seqErr.message);
+      }
+    }
+
+    res.json({
+      success: true,
+      message: 'Your account and all associated parking data have been permanently deleted.',
+    });
+  } catch (error) {
+    console.error('Account deletion error:', error);
+    res.status(500).json({ message: 'Failed to delete account: ' + error.message });
   }
 });
 

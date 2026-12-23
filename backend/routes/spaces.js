@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const ParkingSpace = require('../models/ParkingSpace');
 const Booking = require('../models/Booking');
+const User = require('../models/User');
 const { protect, adminOnly, ownerOnly } = require('../middleware/auth');
 const {
   googleForwardGeocode,
@@ -12,6 +13,7 @@ const {
   extractCoordsFromMapsInput,
 } = require('../utils/googleGeocode');
 const { evaluateLocationAccess } = require('../utils/serviceAreas');
+const { sendAdminNewSpaceEmail } = require('../utils/mailer');
 
 // ─── Local Disk Storage Setup (Self-hosted on AWS Server) ──────────────────────
 const uploadsDir = path.join(__dirname, '../uploads');
@@ -375,6 +377,10 @@ router.post('/', protect, ownerOnly, upload.any(), async (req, res) => {
     });
 
     const createdSpace = await space.save();
+    User.findById(req.user._id)
+      .select('name email contact uniqueId')
+      .then((ownerDoc) => sendAdminNewSpaceEmail(createdSpace, ownerDoc || req.user))
+      .catch(() => {});
     res.status(201).json(createdSpace);
   } catch (error) {
     console.error('Error creating space:', error);

@@ -4,6 +4,7 @@ const User = require('../models/User');
 const ParkingSpace = require('../models/ParkingSpace');
 const Booking = require('../models/Booking');
 const Complaint = require('../models/Complaint');
+const SystemSetting = require('../models/SystemSetting');
 const { protect, adminOnly, ownerOnly } = require('../middleware/auth');
 
 // Helper to get date string for last N days
@@ -278,6 +279,105 @@ router.get('/seeker', protect, async (req, res) => {
       completedBookings,
       recentBookings,
     });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+// ─── ADMIN NEW REGISTRATIONS FEED & UNREAD BADGE COUNTER ─────────────────────
+
+// @desc    Get all registered users (newest first) + new parking spaces + unread badge counts
+// @route   GET /api/analytics/admin/registrations
+// @access  Private (Admin only)
+router.get('/admin/registrations', protect, adminOnly, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  try {
+    let seenSetting = await SystemSetting.findOne({ key: 'admin_registrations_last_seen' });
+    if (!seenSetting) {
+      // Initialize baseline to current time minus 24h so newly arriving signups & spots count clearly
+      seenSetting = await SystemSetting.create({
+        key: 'admin_registrations_last_seen',
+        value: { lastSeenAt: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString() },
+        description: 'Timestamp when Admin last viewed the New Registrations tab',
+      });
+    }
+
+    const lastSeenDate = seenSetting.value?.lastSeenAt ? new Date(seenSetting.value.lastSeenAt) : new Date(0);
+
+    const [usersRaw, spacesRaw] = await Promise.all([
+      User.find({ role: { $ne: 'admin' } })
+        .select('-password -resetPasswordOtp -resetPasswordToken -previousPassword')
+        .sort({ createdAt: -1 }),
+      ParkingSpace.find()
+        .populate('ownerId', 'name email contact uniqueId')
+        .sort({ createdAt: -1 }),
+    ]);
+
+    const ownerSpacesMap = {};
+    spacesRaw.forEach((sp) => {
+      const oId = sp.ownerId?._id ? String(sp.ownerId._id) : String(sp.ownerId || '');
+      if (!oId) return;
+      if (!ownerSpacesMap[oId]) ownerSpacesMap[oId] = [];
+      ownerSpacesMap[oId].push({
+        _id: sp._id,
+        title: sp.title,
+        address: sp.address || sp.location,
+        city: sp.city,
+        createdAt: sp.createdAt,
+      });
+    });
+
+    const users = usersRaw.map((u) => {
+      const uObj = u.toObject();
+      const linkedSpaces = ownerSpacesMap[String(u._id)] || [];
+      return {
+        ...uObj,
+        isUnread: new Date(u.createdAt) > lastSeenDate,
+        spacesCount: linkedSpaces.length,
+        primaryAddress: uObj.address || linkedSpaces[0]?.address || uObj.organizationName || '',
+        listedSpaces: linkedSpaces,
+      };
+    });
+
+    const spaces = spacesRaw.map((sp) => {
+      const sObj = sp.toObject();
+      return {
+        ...sObj,
+        isUnread: new Date(sp.createdAt) > lastSeenDate,
+      };
+    });
+
+    const unreadUsersCount = users.filter((u) => u.isUnread).length;
+    const unreadSpacesCount = spaces.filter((s) => s.isUnread).length;
+
+    res.json({
+      lastSeenAt: lastSeenDate.toISOString(),
+      unreadUsersCount,
+      unreadSpacesCount,
+      unreadCount: unreadUsersCount + unreadSpacesCount,
+      users,
+      spaces,
+    });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+// @desc    Mark New Registrations tab as read (resets unread notification badge to 0)
+// @route   POST /api/analytics/admin/registrations/mark-read
+// @access  Private (Admin only)
+router.post('/admin/registrations/mark-read', protect, adminOnly, async (req, res) => {
+  try {
+    const nowIso = new Date().toISOString();
+    await SystemSetting.findOneAndUpdate(
+      { key: 'admin_registrations_last_seen' },
+      {
+        value: { lastSeenAt: nowIso },
+        description: 'Timestamp when Admin last viewed the New Registrations tab',
+      },
+      { upsert: true, new: true }
+    );
+    res.json({ success: true, lastSeenAt: nowIso, unreadCount: 0 });
   } catch (error) {
     res.status(500).json({ message: error.message });
   }

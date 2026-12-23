@@ -187,6 +187,72 @@ const AdminDashboard = () => {
   const [resolvingCity, setResolvingCity] = useState(false);
   const [serviceWaitlist, setServiceWaitlist] = useState({ entries: [], cityCounts: {} });
 
+  // New Registrations tab & unread badge state
+  const [registrationsData, setRegistrationsData] = useState({
+    users: [],
+    spaces: [],
+    unreadCount: 0,
+    unreadUsersCount: 0,
+    unreadSpacesCount: 0,
+    lastSeenAt: null,
+  });
+  const [registrationsFilter, setRegistrationsFilter] = useState('all'); // 'all' | 'seeker' | 'owner' | 'spaces'
+  const [registrationsSearch, setRegistrationsSearch] = useState('');
+  const [sessionUnreadIds, setSessionUnreadIds] = useState(new Set());
+
+  const fetchRegistrationsData = async (autoMarkRead = false) => {
+    if (!token) return;
+    try {
+      const res = await fetch(`${API_URL}/analytics/admin/registrations`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setRegistrationsData(data);
+
+        // Preserve "NEW" tags during the current viewing session so Admin sees which entries were just opened
+        const freshIds = new Set();
+        (data.users || []).forEach((u) => {
+          if (u.isUnread) freshIds.add(String(u._id));
+        });
+        (data.spaces || []).forEach((s) => {
+          if (s.isUnread) freshIds.add(String(s._id));
+        });
+        if (freshIds.size > 0) {
+          setSessionUnreadIds((prev) => new Set([...prev, ...freshIds]));
+        }
+
+        if (autoMarkRead && (data.unreadCount || 0) > 0) {
+          await markRegistrationsAsRead();
+        }
+      }
+    } catch (e) {
+      console.error('Fetch registrations error:', e);
+    }
+  };
+
+  const markRegistrationsAsRead = async () => {
+    if (!token) return;
+    try {
+      const res = await fetch(`${API_URL}/analytics/admin/registrations/mark-read`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const d = await res.json();
+        setRegistrationsData((prev) => ({
+          ...prev,
+          unreadCount: 0,
+          unreadUsersCount: 0,
+          unreadSpacesCount: 0,
+          lastSeenAt: d.lastSeenAt || new Date().toISOString(),
+        }));
+      }
+    } catch (e) {
+      console.error('Mark registrations read error:', e);
+    }
+  };
+
   const fetchServiceAreas = async () => {
     try {
       const res = await fetch(`${API_URL}/settings/service-areas`);
@@ -971,6 +1037,7 @@ const AdminDashboard = () => {
       fetchSupportSettings();
       fetchCancellationRules();
       fetchServiceAreas();
+      fetchRegistrationsData(currentView === 'registrations');
 
       // Fetch wallet payouts, commission & owner revenue summary
       try {
@@ -1054,6 +1121,22 @@ const AdminDashboard = () => {
   };
 
   useEffect(() => { fetchData(); }, [token]);
+
+  // Mark New Registrations as read whenever Admin opens the New Registrations tab
+  useEffect(() => {
+    if (currentView === 'registrations' && token) {
+      fetchRegistrationsData(true);
+    }
+  }, [currentView, token]);
+
+  // Background poll every 15s so the unread badge count (1, 2, 3, 4...) updates live
+  useEffect(() => {
+    if (!token) return;
+    const interval = setInterval(() => {
+      fetchRegistrationsData(currentView === 'registrations');
+    }, 15000);
+    return () => clearInterval(interval);
+  }, [token, currentView]);
 
   const fetchRevenueData = async () => {
     try {
@@ -1463,6 +1546,7 @@ const AdminDashboard = () => {
   // Section title map for topbar
   const sectionTitles = {
     overview: 'Dashboard Overview',
+    registrations: '🆕 New Registrations & Spot Listings',
     spaces: 'Parking Spaces Directory & Approvals',
     owners: '🏢 Space Owners & Listings',
     seekers: '🚗 Parking Seekers (Drivers & Commuters)',
@@ -1478,6 +1562,7 @@ const AdminDashboard = () => {
 
   const menuItems = [
     { id: 'overview', path: '/admin/dashboard', label: 'Dashboard Overview', icon: <Layers className="h-4.5 w-4.5" /> },
+    { id: 'registrations', path: '/admin/registrations', label: '🆕 New Registrations', icon: <Bell className="h-4.5 w-4.5 text-rose-400" /> },
     { id: 'spaces', path: '/admin/spaces', label: '🅿️ Parking Spaces', icon: <MapPin className="h-4.5 w-4.5 text-indigo-400" /> },
     { id: 'owners', path: '/admin/owners', label: '🏢 Space Owners', icon: <UserCheck className="h-4.5 w-4.5 text-amber-400" /> },
     { id: 'seekers', path: '/admin/seekers', label: '🚗 Parking Seekers', icon: <Car className="h-4.5 w-4.5 text-blue-400" /> },
@@ -1534,7 +1619,9 @@ const AdminDashboard = () => {
         <nav className="flex-1 px-2 py-3 space-y-0.5 overflow-y-auto scrollbar-thin">
           {menuItems.map(item => {
             const isActive = currentView === item.id;
-            const badgeCount = item.id === 'spaces'
+            const badgeCount = item.id === 'registrations'
+              ? (registrationsData.unreadCount || 0)
+              : item.id === 'spaces'
               ? spaces.filter(s => s.status === 'pending').length
               : item.id === 'owners'
               ? users.filter(u => u.role === 'owner' && u.status === 'pending').length
@@ -1558,7 +1645,14 @@ const AdminDashboard = () => {
                     : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-100'
                 }`}
               >
-                <span className={`shrink-0 ${isActive ? 'text-white' : 'text-slate-500'}`}>{item.icon}</span>
+                <span className={`relative shrink-0 ${isActive ? 'text-white' : 'text-slate-500'}`}>
+                  {item.icon}
+                  {item.id === 'registrations' && badgeCount > 0 && (
+                    <span className="absolute -top-1.5 -right-2 min-w-[16px] h-[16px] px-1 rounded-full bg-red-500 text-white text-[9px] font-black flex items-center justify-center leading-none shadow-sm ring-2 ring-slate-900">
+                      {badgeCount}
+                    </span>
+                  )}
+                </span>
                 <span className="truncate flex-1 text-left">{item.label}</span>
                 {badgeCount > 0 && (
                   <span className={`shrink-0 min-w-[18px] h-[18px] px-1 rounded-full text-[9px] font-black flex items-center justify-center leading-none ${
@@ -1605,6 +1699,19 @@ const AdminDashboard = () => {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            {/* Quick New Registrations Unread Pill */}
+            {(registrationsData.unreadCount || 0) > 0 && currentView !== 'registrations' && (
+              <button
+                type="button"
+                onClick={() => navigate('/admin/registrations')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-black transition-colors cursor-pointer"
+              >
+                <span>🆕 New Registrations</span>
+                <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-black flex items-center justify-center leading-none animate-pulse">
+                  {registrationsData.unreadCount}
+                </span>
+              </button>
+            )}
             {/* Notification Bell */}
             <div className="relative" ref={bellRef}>
               <button
@@ -4193,6 +4300,341 @@ const AdminDashboard = () => {
                         </table>
                       </div>
                     </div>
+                  </div>
+                );
+              })()}
+
+              {/* ── VIEW: NEW REGISTRATIONS & SPOT LISTINGS FEED ────────────────────── */}
+              {currentView === 'registrations' && (() => {
+                const regUsers = (registrationsData.users && registrationsData.users.length > 0)
+                  ? registrationsData.users
+                  : users;
+                const regSpaces = (registrationsData.spaces && registrationsData.spaces.length > 0)
+                  ? registrationsData.spaces
+                  : spaces;
+
+                const q = registrationsSearch.trim().toLowerCase();
+                const filteredRegUsers = regUsers.filter(u => {
+                  if (registrationsFilter === 'seeker' && u.role !== 'seeker') return false;
+                  if (registrationsFilter === 'owner' && u.role !== 'owner') return false;
+                  if (!q) return true;
+                  return (
+                    (u.name && u.name.toLowerCase().includes(q)) ||
+                    (u.email && u.email.toLowerCase().includes(q)) ||
+                    (u.contact && u.contact.toLowerCase().includes(q)) ||
+                    (u.uniqueId && u.uniqueId.toLowerCase().includes(q)) ||
+                    (u.primaryAddress && u.primaryAddress.toLowerCase().includes(q)) ||
+                    (u.address && u.address.toLowerCase().includes(q)) ||
+                    (u.organizationName && u.organizationName.toLowerCase().includes(q))
+                  );
+                });
+
+                const filteredRegSpaces = regSpaces.filter(sp => {
+                  if (!q) return true;
+                  return (
+                    (sp.title && sp.title.toLowerCase().includes(q)) ||
+                    (sp.address && sp.address.toLowerCase().includes(q)) ||
+                    (sp.city && sp.city.toLowerCase().includes(q)) ||
+                    (sp.ownerId?.name && sp.ownerId.name.toLowerCase().includes(q)) ||
+                    (sp.ownerId?.contact && sp.ownerId.contact.toLowerCase().includes(q))
+                  );
+                });
+
+                const todayStart = new Date();
+                todayStart.setHours(0, 0, 0, 0);
+                const todayUsersCount = regUsers.filter(u => new Date(u.createdAt) >= todayStart).length;
+                const vehicleOwnersCount = regUsers.filter(u => u.role === 'seeker').length;
+                const spaceOwnersCount = regUsers.filter(u => u.role === 'owner').length;
+
+                const formatExactRegDate = (dt) => {
+                  if (!dt) return 'N/A';
+                  try {
+                    return new Date(dt).toLocaleString('en-IN', {
+                      day: '2-digit',
+                      month: 'short',
+                      year: 'numeric',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      hour12: true,
+                    });
+                  } catch (e) {
+                    return new Date(dt).toLocaleDateString();
+                  }
+                };
+
+                const getUserCategoryBadge = (u) => {
+                  if (u.role === 'owner') {
+                    return u.accountCategory === 'vehicle_storage_owner'
+                      ? { label: '🏢 Parking Space Owner (1+ Acre Yard)', cls: 'bg-amber-50 text-amber-800 border-amber-200' }
+                      : { label: '🅿️ Parking Space Owner', cls: 'bg-amber-50 text-amber-700 border-amber-200' };
+                  }
+                  return u.accountCategory === 'bank_finance_seeker'
+                    ? { label: '🏦 Vehicle Owner (Bank / Auto Finance)', cls: 'bg-indigo-50 text-indigo-700 border-indigo-200' }
+                    : { label: '🚗 Vehicle Owner (Seeker)', cls: 'bg-blue-50 text-blue-700 border-blue-200' };
+                };
+
+                return (
+                  <div className="space-y-6 animate-fadeIn">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div>
+                        <h2 className="text-xl font-black text-slate-900">🆕 New Registrations &amp; Signups</h2>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          Live chronological feed of all Vehicle Owners, Parking Space Owners, and newly listed Parking Spots with full contact details &amp; exact registration date.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => fetchRegistrationsData(true)}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-extrabold shadow-sm cursor-pointer shrink-0"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" /> Refresh Feed
+                      </button>
+                    </div>
+
+                    {/* Summary Metrics */}
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                      <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
+                        <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Registered Today</p>
+                        <p className="text-2xl font-black text-emerald-600 mt-1">{todayUsersCount}</p>
+                      </div>
+                      <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
+                        <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">🚗 Vehicle Owners</p>
+                        <p className="text-2xl font-black text-blue-600 mt-1">{vehicleOwnersCount}</p>
+                      </div>
+                      <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
+                        <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">🅿️ Parking Space Owners</p>
+                        <p className="text-2xl font-black text-amber-600 mt-1">{spaceOwnersCount}</p>
+                      </div>
+                      <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
+                        <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">📍 Listed Parking Spots</p>
+                        <p className="text-2xl font-black text-indigo-600 mt-1">{regSpaces.length}</p>
+                      </div>
+                    </div>
+
+                    {/* Filter Tabs + Search */}
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                      <div className="flex flex-wrap gap-2">
+                        {[
+                          { id: 'all', label: `All Users (${regUsers.length})` },
+                          { id: 'seeker', label: `🚗 Vehicle Owners (${vehicleOwnersCount})` },
+                          { id: 'owner', label: `🅿️ Parking Space Owners (${spaceOwnersCount})` },
+                          { id: 'spaces', label: `📍 New Parking Spots (${regSpaces.length})` },
+                        ].map(tab => (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setRegistrationsFilter(tab.id)}
+                            className={`px-4 py-2 rounded-xl text-xs font-extrabold border transition-all cursor-pointer ${
+                              registrationsFilter === tab.id
+                                ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+                                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                            }`}
+                          >
+                            {tab.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="relative w-full md:w-80">
+                        <Search className="absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
+                        <input
+                          type="text"
+                          placeholder="Search name, mobile, email, address, ID..."
+                          value={registrationsSearch}
+                          onChange={(e) => setRegistrationsSearch(e.target.value)}
+                          className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-emerald-500 shadow-xs"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Table: User Registrations OR New Parking Spots */}
+                    {registrationsFilter === 'spaces' ? (
+                      <div className="bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-sm">
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-sm text-left">
+                            <thead className="bg-slate-50 text-slate-500 text-[11px] uppercase font-bold">
+                              <tr>
+                                <th className="px-5 py-3.5">Parking Spot</th>
+                                <th className="px-5 py-3.5">Full Address &amp; City</th>
+                                <th className="px-5 py-3.5">Owner Name &amp; Mobile</th>
+                                <th className="px-5 py-3.5">Rate &amp; Capacity</th>
+                                <th className="px-5 py-3.5">Created Date &amp; Time</th>
+                                <th className="px-5 py-3.5">Status</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 font-medium">
+                              {filteredRegSpaces.length === 0 ? (
+                                <tr>
+                                  <td colSpan="6" className="text-center py-12 text-slate-400 font-bold">
+                                    No parking spots found matching your search.
+                                  </td>
+                                </tr>
+                              ) : (
+                                filteredRegSpaces.map(sp => {
+                                  const isNew = sp.isUnread || sessionUnreadIds.has(String(sp._id));
+                                  return (
+                                    <tr key={sp._id} className={`hover:bg-slate-50 transition-colors ${isNew ? 'bg-emerald-50/40' : ''}`}>
+                                      <td className="px-5 py-4">
+                                        <div className="flex items-center gap-3">
+                                          {sp.image || sp.images?.[0] ? (
+                                            <img
+                                              src={getImageUrl ? getImageUrl(sp.images?.[0] || sp.image) : (sp.images?.[0] || sp.image)}
+                                              alt={sp.title}
+                                              className="w-11 h-11 rounded-xl object-cover border border-slate-200 shrink-0"
+                                            />
+                                          ) : (
+                                            <div className="w-11 h-11 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center font-black shrink-0">P</div>
+                                          )}
+                                          <div>
+                                            <div className="flex items-center gap-1.5">
+                                              <p className="font-bold text-slate-900 text-xs">{sp.title || 'Parking Spot'}</p>
+                                              {isNew && (
+                                                <span className="px-1.5 py-0.5 rounded-md bg-rose-500 text-white text-[9px] font-black uppercase">NEW</span>
+                                              )}
+                                            </div>
+                                            <p className="text-[11px] text-slate-400">
+                                              {sp.spaceCategory === 'commercial_vehicle_storage' ? '🏢 1+ Acre Storage Yard' : '🅿️ Standard Spot'}
+                                            </p>
+                                          </div>
+                                        </div>
+                                      </td>
+                                      <td className="px-5 py-4 text-xs text-slate-700 max-w-xs">
+                                        <p className="font-semibold text-slate-800">{sp.address || sp.location}</p>
+                                        <p className="text-[11px] text-slate-400 mt-0.5">{sp.city || 'Hyderabad'} {sp.pincode ? `- ${sp.pincode}` : ''}</p>
+                                      </td>
+                                      <td className="px-5 py-4 text-xs">
+                                        <p className="font-bold text-slate-900">{sp.ownerId?.name || 'Owner'}</p>
+                                        <p className="text-slate-600 font-mono text-[11px]">{sp.ownerId?.contact || 'No phone'}</p>
+                                        <p className="text-slate-400 text-[11px]">{sp.ownerId?.email || ''}</p>
+                                      </td>
+                                      <td className="px-5 py-4 text-xs">
+                                        <p className="font-black text-emerald-700">
+                                          {sp.spaceCategory === 'commercial_vehicle_storage'
+                                            ? `₹${sp.monthlyStorageRate || 1500}/mo`
+                                            : `₹${sp.pricePerHour || 50}/hr`}
+                                        </p>
+                                        <p className="text-[11px] text-slate-500">{sp.totalSlots || 5} Spots</p>
+                                      </td>
+                                      <td className="px-5 py-4 text-xs text-slate-600 whitespace-nowrap font-semibold">
+                                        {formatExactRegDate(sp.createdAt)}
+                                      </td>
+                                      <td className="px-5 py-4"><StatusBadge status={sp.status} /></td>
+                                    </tr>
+                                  );
+                                })
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-sm">
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-sm text-left">
+                            <thead className="bg-slate-50 text-slate-500 text-[11px] uppercase font-bold">
+                              <tr>
+                                <th className="px-5 py-3.5">Customer Name &amp; Email</th>
+                                <th className="px-5 py-3.5">Mobile Number</th>
+                                <th className="px-5 py-3.5">User Category</th>
+                                <th className="px-5 py-3.5">Address / Details Entered</th>
+                                <th className="px-5 py-3.5">Unique ID</th>
+                                <th className="px-5 py-3.5">Registration Date &amp; Time</th>
+                                <th className="px-5 py-3.5">Status</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 font-medium">
+                              {filteredRegUsers.length === 0 ? (
+                                <tr>
+                                  <td colSpan="7" className="text-center py-12 text-slate-400 font-bold">
+                                    No registrations match your filter.
+                                  </td>
+                                </tr>
+                              ) : (
+                                filteredRegUsers.map(u => {
+                                  const cat = getUserCategoryBadge(u);
+                                  const isNew = u.isUnread || sessionUnreadIds.has(String(u._id));
+                                  const addressText = u.address || u.primaryAddress || '';
+                                  const extraDetails = [
+                                    u.organizationName ? `Org: ${u.organizationName}` : '',
+                                    u.landAcres > 0 ? `Land: ${u.landAcres} Acres` : '',
+                                    u.fencingType ? `Fencing: ${u.fencingType}` : '',
+                                    u.hasSecurityGuards ? '24/7 Guards' : '',
+                                    Array.isArray(u.vehicles) && u.vehicles.length > 0
+                                      ? `Vehicles: ${u.vehicles.map(v => `${v.plateNumber} (${v.vehicleType})`).join(', ')}`
+                                      : '',
+                                    u.driverLicenseNumber ? `DL: ${u.driverLicenseNumber}` : '',
+                                    u.spacesCount > 0 ? `Spots Listed: ${u.spacesCount}` : '',
+                                  ].filter(Boolean);
+
+                                  return (
+                                    <tr key={u._id} className={`hover:bg-slate-50 transition-colors ${isNew ? 'bg-emerald-50/40' : ''}`}>
+                                      <td className="px-5 py-4">
+                                        <div className="flex items-center gap-3">
+                                          {u.profileImage ? (
+                                            <img src={getImageUrl ? getImageUrl(u.profileImage) : u.profileImage} alt={u.name} className="w-10 h-10 rounded-full object-cover border border-slate-200 shrink-0" />
+                                          ) : (
+                                            <div className={`w-10 h-10 rounded-full flex items-center justify-center font-black uppercase text-sm shrink-0 ${
+                                              u.role === 'owner' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'
+                                            }`}>
+                                              {u.name?.charAt(0) || 'U'}
+                                            </div>
+                                          )}
+                                          <div>
+                                            <div className="flex items-center gap-1.5 flex-wrap">
+                                              <p className="font-bold text-slate-900">{u.name}</p>
+                                              {isNew && (
+                                                <span className="px-1.5 py-0.5 rounded-md bg-rose-500 text-white text-[9px] font-black uppercase">NEW</span>
+                                              )}
+                                            </div>
+                                            <p className="text-xs text-slate-500">{u.email}</p>
+                                            <p className="text-[10px] text-slate-400 uppercase font-bold mt-0.5">
+                                              Via: {u.registrationMethod || 'email'}
+                                            </p>
+                                          </div>
+                                        </div>
+                                      </td>
+                                      <td className="px-5 py-4 text-xs font-mono font-bold text-slate-800 whitespace-nowrap">
+                                        {u.contact || <span className="text-slate-400 font-normal">Not provided</span>}
+                                      </td>
+                                      <td className="px-5 py-4">
+                                        <span className={`inline-block px-2.5 py-1 rounded-full text-[11px] font-extrabold border whitespace-nowrap ${cat.cls}`}>
+                                          {cat.label}
+                                        </span>
+                                      </td>
+                                      <td className="px-5 py-4 text-xs text-slate-600 max-w-xs">
+                                        {addressText ? (
+                                          <p className="font-semibold text-slate-800">{addressText}</p>
+                                        ) : (
+                                          <p className="text-slate-400 italic">No address entered</p>
+                                        )}
+                                        {extraDetails.length > 0 && (
+                                          <p className="text-[11px] text-slate-500 mt-1">{extraDetails.join(' • ')}</p>
+                                        )}
+                                      </td>
+                                      <td className="px-5 py-4">
+                                        <span className={`px-2.5 py-1 rounded-lg text-xs font-mono font-bold tracking-wider ${
+                                          u.role === 'owner'
+                                            ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                            : 'bg-blue-50 text-blue-700 border border-blue-200'
+                                        }`}>
+                                          {u.uniqueId || (u.role === 'owner' ? 'OW000000' : 'PS000000')}
+                                        </span>
+                                      </td>
+                                      <td className="px-5 py-4 text-xs text-slate-700 font-semibold whitespace-nowrap">
+                                        {formatExactRegDate(u.createdAt)}
+                                      </td>
+                                      <td className="px-5 py-4">
+                                        <StatusBadge status={u.status} />
+                                      </td>
+                                    </tr>
+                                  );
+                                })
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })()}
