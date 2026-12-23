@@ -199,6 +199,8 @@ const AdminDashboard = () => {
   const [registrationsFilter, setRegistrationsFilter] = useState('all'); // 'all' | 'seeker' | 'owner' | 'spaces'
   const [registrationsSearch, setRegistrationsSearch] = useState('');
   const [sessionUnreadIds, setSessionUnreadIds] = useState(new Set());
+  const [selectedRegUser, setSelectedRegUser] = useState(null);
+  const [brokenAvatarIds, setBrokenAvatarIds] = useState({});
 
   const fetchRegistrationsData = async (autoMarkRead = false) => {
     if (!token) return;
@@ -1636,6 +1638,7 @@ const AdminDashboard = () => {
               <button
                 key={item.id}
                 onClick={() => {
+                  setSelectedRegUser(null);
                   navigate(item.path);
                   if (window.innerWidth < 1024) setSidebarOpen(false);
                 }}
@@ -4323,8 +4326,6 @@ const AdminDashboard = () => {
                     (u.email && u.email.toLowerCase().includes(q)) ||
                     (u.contact && u.contact.toLowerCase().includes(q)) ||
                     (u.uniqueId && u.uniqueId.toLowerCase().includes(q)) ||
-                    (u.primaryAddress && u.primaryAddress.toLowerCase().includes(q)) ||
-                    (u.address && u.address.toLowerCase().includes(q)) ||
                     (u.organizationName && u.organizationName.toLowerCase().includes(q))
                   );
                 });
@@ -4373,13 +4374,356 @@ const AdminDashboard = () => {
                     : { label: '🚗 Vehicle Owner (Seeker)', cls: 'bg-blue-50 text-blue-700 border-blue-200' };
                 };
 
+                const getUserAvatar = (u) => {
+                  const hasValidImg = u.profileImage && !brokenAvatarIds[String(u._id)];
+                  if (hasValidImg) {
+                    return (
+                      <img
+                        src={getImageUrl ? getImageUrl(u.profileImage) : u.profileImage}
+                        alt={u.name}
+                        onError={() => setBrokenAvatarIds(prev => ({ ...prev, [String(u._id)]: true }))}
+                        className="w-10 h-10 rounded-full object-cover border border-slate-200 shrink-0"
+                      />
+                    );
+                  }
+                  return (
+                    <div className={`w-10 h-10 rounded-full flex items-center justify-center font-black uppercase text-sm shrink-0 ${
+                      u.role === 'owner' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'
+                    }`}>
+                      {u.name?.charAt(0) || 'U'}
+                    </div>
+                  );
+                };
+
+                // Helper: Bookings placed by a Seeker, or Bookings received on an Owner's spots
+                const getSeekerOrders = (uid) =>
+                  bookings.filter(b => String(b.seekerId?._id || b.seekerId || '') === String(uid));
+
+                const getOwnerSpacesList = (uid) =>
+                  regSpaces.filter(sp => String(sp.ownerId?._id || sp.ownerId || '') === String(uid));
+
+                const getOwnerOrders = (uid) => {
+                  const ownerSpaceIds = new Set(getOwnerSpacesList(uid).map(s => String(s._id)));
+                  return bookings.filter(b => {
+                    const bOwnerId = b.spaceId?.ownerId?._id || b.spaceId?.ownerId;
+                    const bSpaceId = b.spaceId?._id || b.spaceId;
+                    return (bOwnerId && String(bOwnerId) === String(uid)) || (bSpaceId && ownerSpaceIds.has(String(bSpaceId)));
+                  });
+                };
+
+                // ── DETAIL VIEW WHEN ADMIN CLICKS ANY REGISTERED USER ──
+                if (selectedRegUser) {
+                  const u = selectedRegUser;
+                  const cat = getUserCategoryBadge(u);
+                  const isOwnerUser = u.role === 'owner';
+                  const userOrders = isOwnerUser ? getOwnerOrders(u._id) : getSeekerOrders(u._id);
+                  const ownerCreatedSpaces = isOwnerUser ? getOwnerSpacesList(u._id) : [];
+
+                  return (
+                    <div className="space-y-6 animate-fadeIn">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedRegUser(null)}
+                          className="inline-flex items-center gap-2 px-4 py-2 bg-white border border-slate-200 rounded-xl text-xs font-extrabold text-slate-700 hover:bg-slate-50 shadow-xs cursor-pointer self-start"
+                        >
+                          ← Back to New Registrations
+                        </button>
+                        <span className={`inline-block px-3 py-1 rounded-full text-xs font-extrabold border ${cat.cls}`}>
+                          {cat.label}
+                        </span>
+                      </div>
+
+                      {/* Registration Profile Card (Only Signup Details + Exact Date) */}
+                      <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-sm">
+                        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-5">
+                          <div className="flex items-center gap-4">
+                            {getUserAvatar(u)}
+                            <div>
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <h3 className="text-xl font-black text-slate-900">{u.name}</h3>
+                                <span className={`px-2.5 py-0.5 rounded-lg text-xs font-mono font-bold ${
+                                  isOwnerUser
+                                    ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                    : 'bg-blue-50 text-blue-700 border border-blue-200'
+                                }`}>
+                                  {u.uniqueId || (isOwnerUser ? 'OW000000' : 'PS000000')}
+                                </span>
+                                <StatusBadge status={u.status} />
+                              </div>
+                              <p className="text-xs text-slate-500 mt-1">
+                                Registered on <strong className="text-slate-800">{formatExactRegDate(u.createdAt)}</strong> • Via <span className="uppercase font-bold">{u.registrationMethod || 'email'}</span>
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-5 text-xs">
+                          <div className="bg-slate-50 rounded-2xl p-3.5 border border-slate-100">
+                            <p className="text-[10px] font-bold text-slate-400 uppercase">Mobile Number</p>
+                            <p className="font-mono font-black text-slate-900 text-sm mt-0.5">{u.contact || 'Not provided'}</p>
+                          </div>
+                          <div className="bg-slate-50 rounded-2xl p-3.5 border border-slate-100">
+                            <p className="text-[10px] font-bold text-slate-400 uppercase">Email Address</p>
+                            <p className="font-bold text-slate-800 mt-0.5 break-all">{u.email}</p>
+                          </div>
+                          <div className="bg-slate-50 rounded-2xl p-3.5 border border-slate-100">
+                            <p className="text-[10px] font-bold text-slate-400 uppercase">User Category</p>
+                            <p className="font-extrabold text-slate-900 mt-0.5">{cat.label}</p>
+                          </div>
+                          <div className="bg-slate-50 rounded-2xl p-3.5 border border-slate-100">
+                            <p className="text-[10px] font-bold text-slate-400 uppercase">
+                              {isOwnerUser ? 'Spots Created / Orders' : 'Total Orders Placed'}
+                            </p>
+                            <p className="font-black text-emerald-700 text-sm mt-0.5">
+                              {isOwnerUser
+                                ? `${ownerCreatedSpaces.length} Spots • ${userOrders.length} Orders`
+                                : `${userOrders.length} Orders`}
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Special signup details only if entered during registration */}
+                        {(u.organizationName || u.landAcres > 0 || u.fencingType || u.hasSecurityGuards) && (
+                          <div className="mt-4 pt-4 border-t border-slate-100 flex flex-wrap gap-2 text-xs">
+                            {u.organizationName && (
+                              <span className="px-3 py-1 rounded-xl bg-indigo-50 text-indigo-800 font-bold border border-indigo-200">
+                                🏢 Organization: {u.organizationName}
+                              </span>
+                            )}
+                            {u.landAcres > 0 && (
+                              <span className="px-3 py-1 rounded-xl bg-amber-50 text-amber-800 font-bold border border-amber-200">
+                                📐 Land Area: {u.landAcres} Acres
+                              </span>
+                            )}
+                            {u.fencingType && (
+                              <span className="px-3 py-1 rounded-xl bg-slate-100 text-slate-700 font-bold">
+                                🧱 Fencing: {u.fencingType}
+                              </span>
+                            )}
+                            {u.hasSecurityGuards && (
+                              <span className="px-3 py-1 rounded-xl bg-emerald-50 text-emerald-700 font-bold border border-emerald-200">
+                                👮 24/7 Security Guards
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* If Owner: Show Parking Spots Created by This Owner (with Address details here!) */}
+                      {isOwnerUser && (
+                        <div className="bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-sm">
+                          <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+                            <div>
+                              <h4 className="text-base font-black text-slate-900">
+                                🅿️ Parking Spots Created by {u.name} ({ownerCreatedSpaces.length})
+                              </h4>
+                              <p className="text-xs text-slate-400">All parking spots and addresses listed by this owner</p>
+                            </div>
+                          </div>
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-sm text-left">
+                              <thead className="bg-slate-50 text-slate-500 text-[11px] uppercase font-bold">
+                                <tr>
+                                  <th className="px-5 py-3">Spot Name</th>
+                                  <th className="px-5 py-3">Spot Address &amp; City</th>
+                                  <th className="px-5 py-3">Rate &amp; Capacity</th>
+                                  <th className="px-5 py-3">Created Date &amp; Time</th>
+                                  <th className="px-5 py-3">Status</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100 text-xs">
+                                {ownerCreatedSpaces.length === 0 ? (
+                                  <tr>
+                                    <td colSpan="5" className="text-center py-10 text-slate-400 font-bold">
+                                      This owner has not created any parking spots yet.
+                                    </td>
+                                  </tr>
+                                ) : (
+                                  ownerCreatedSpaces.map(sp => (
+                                    <tr key={sp._id} className="hover:bg-slate-50">
+                                      <td className="px-5 py-3.5">
+                                        <p className="font-bold text-slate-900">{sp.title || 'Parking Spot'}</p>
+                                        <p className="text-[11px] text-slate-400">
+                                          {sp.spaceCategory === 'commercial_vehicle_storage' ? '🏢 1+ Acre Yard' : '🅿️ Standard Spot'}
+                                        </p>
+                                      </td>
+                                      <td className="px-5 py-3.5 max-w-xs">
+                                        <p className="font-semibold text-slate-800">{sp.address || sp.location}</p>
+                                        <p className="text-[11px] text-slate-400">{sp.city || 'Hyderabad'} {sp.pincode ? `- ${sp.pincode}` : ''}</p>
+                                        {sp.googleMapsLink && (
+                                          <a
+                                            href={sp.googleMapsLink}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="inline-flex items-center gap-1 text-[11px] text-blue-600 font-bold hover:underline mt-0.5"
+                                          >
+                                            Open Map <ExternalLink className="h-3 w-3" />
+                                          </a>
+                                        )}
+                                      </td>
+                                      <td className="px-5 py-3.5">
+                                        <p className="font-black text-emerald-700">
+                                          {sp.spaceCategory === 'commercial_vehicle_storage'
+                                            ? `₹${sp.monthlyStorageRate || 1500}/mo`
+                                            : `₹${sp.pricePerHour || 50}/hr`}
+                                        </p>
+                                        <p className="text-slate-500">{sp.totalSlots || 5} Spots</p>
+                                      </td>
+                                      <td className="px-5 py-3.5 font-semibold text-slate-600 whitespace-nowrap">
+                                        {formatExactRegDate(sp.createdAt)}
+                                      </td>
+                                      <td className="px-5 py-3.5"><StatusBadge status={sp.status} /></td>
+                                    </tr>
+                                  ))
+                                )}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Orders Table: For Seekers -> Orders they placed & Owner booked; For Owners -> Orders received */}
+                      <div className="bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-sm">
+                        <div className="px-6 py-4 border-b border-slate-100">
+                          <h4 className="text-base font-black text-slate-900">
+                            {isOwnerUser
+                              ? `📋 Orders / Bookings Received by ${u.name} (${userOrders.length})`
+                              : `📋 Orders / Bookings Placed by ${u.name} (${userOrders.length})`}
+                          </h4>
+                          <p className="text-xs text-slate-400">
+                            {isOwnerUser
+                              ? 'Every booking made by Vehicle Owners on this Owner’s parking spots'
+                              : 'Complete order details showing which spot & which Parking Space Owner was booked'}
+                          </p>
+                        </div>
+
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-sm text-left">
+                            <thead className="bg-slate-50 text-slate-500 text-[11px] uppercase font-bold">
+                              <tr>
+                                <th className="px-5 py-3">Order / Spot Details</th>
+                                <th className="px-5 py-3">
+                                  {isOwnerUser ? 'Booked By (Vehicle Owner)' : 'Booked Owner ("I Have Parking")'}
+                                </th>
+                                <th className="px-5 py-3">Slot &amp; Vehicle</th>
+                                <th className="px-5 py-3">Timing &amp; Duration</th>
+                                <th className="px-5 py-3">Amount &amp; Payment</th>
+                                <th className="px-5 py-3">Order Date &amp; Status</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 text-xs">
+                              {userOrders.length === 0 ? (
+                                <tr>
+                                  <td colSpan="6" className="text-center py-10 text-slate-400 font-bold">
+                                    {isOwnerUser
+                                      ? 'No orders received on this owner’s spots yet.'
+                                      : 'This user has not placed any parking orders yet.'}
+                                  </td>
+                                </tr>
+                              ) : (
+                                userOrders.map(b => {
+                                  const spotOwner = b.spaceId?.ownerId;
+                                  const bookingSeeker = b.seekerId;
+                                  return (
+                                    <tr key={b._id} className="hover:bg-slate-50">
+                                      <td className="px-5 py-3.5 max-w-xs">
+                                        <p className="font-mono text-[10px] font-bold text-slate-400">
+                                          #{String(b._id).slice(-8).toUpperCase()}
+                                        </p>
+                                        <p className="font-bold text-slate-900 mt-0.5">
+                                          {b.spaceId?.title || b.spaceId?.address || 'Parking Spot'}
+                                        </p>
+                                        <p className="text-[11px] text-slate-500">
+                                          {b.spaceId?.address || b.spaceId?.location || ''}
+                                        </p>
+                                      </td>
+                                      <td className="px-5 py-3.5">
+                                        {isOwnerUser ? (
+                                          <div>
+                                            <p className="font-bold text-slate-900">
+                                              {bookingSeeker?.name || b.seekerName || 'Vehicle Owner'}
+                                            </p>
+                                            <p className="font-mono text-[11px] text-slate-600">
+                                              {bookingSeeker?.contact || b.seekerContact || 'N/A'}
+                                            </p>
+                                            <p className="text-[11px] text-slate-400">
+                                              {bookingSeeker?.email || ''}
+                                            </p>
+                                          </div>
+                                        ) : (
+                                          <div>
+                                            <p className="font-bold text-amber-800">
+                                              {spotOwner?.name || 'Parking Space Owner'}
+                                            </p>
+                                            {spotOwner?.uniqueId && (
+                                              <span className="inline-block px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-700 font-mono text-[10px] font-bold mt-0.5">
+                                                {spotOwner.uniqueId}
+                                              </span>
+                                            )}
+                                            <p className="font-mono text-[11px] text-slate-700 mt-0.5">
+                                              {spotOwner?.contact || 'N/A'}
+                                            </p>
+                                            <p className="text-[11px] text-slate-400">
+                                              {spotOwner?.email || ''}
+                                            </p>
+                                          </div>
+                                        )}
+                                      </td>
+                                      <td className="px-5 py-3.5">
+                                        <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 font-bold">
+                                          {b.slotId || 'Auto'}
+                                        </span>
+                                        {b.vehicleNumber && (
+                                          <p className="font-mono text-[11px] text-slate-600 mt-1">
+                                            🚗 {b.vehicleNumber}
+                                          </p>
+                                        )}
+                                      </td>
+                                      <td className="px-5 py-3.5 whitespace-nowrap">
+                                        <p className="font-semibold text-slate-800">
+                                          In: {formatExactRegDate(b.startTime)}
+                                        </p>
+                                        <p className="text-[11px] text-slate-500">
+                                          Out: {formatExactRegDate(b.endTime)}
+                                        </p>
+                                        <p className="text-[11px] font-bold text-indigo-600 mt-0.5">
+                                          {b.durationHours ? `${b.durationHours} hrs` : b.bookingType || 'Hourly'}
+                                        </p>
+                                      </td>
+                                      <td className="px-5 py-3.5">
+                                        <p className="font-black text-emerald-700 text-sm">
+                                          ₹{b.totalAmount || 0}
+                                        </p>
+                                        <p className="text-[10px] font-bold uppercase text-slate-400">
+                                          {b.paymentStatus || 'pending'}
+                                        </p>
+                                      </td>
+                                      <td className="px-5 py-3.5">
+                                        <p className="text-[11px] font-semibold text-slate-600 mb-1 whitespace-nowrap">
+                                          {formatExactRegDate(b.createdAt)}
+                                        </p>
+                                        <StatusBadge status={b.status} />
+                                      </td>
+                                    </tr>
+                                  );
+                                })
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
+
                 return (
                   <div className="space-y-6 animate-fadeIn">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                       <div>
                         <h2 className="text-xl font-black text-slate-900">🆕 New Registrations &amp; Signups</h2>
                         <p className="text-xs text-slate-500 mt-0.5">
-                          Live chronological feed of all Vehicle Owners, Parking Space Owners, and newly listed Parking Spots with full contact details &amp; exact registration date.
+                          Click on any registered user to view their full Orders / Bookings &amp; Owner Parking Spots.
                         </p>
                       </div>
                       <button
@@ -4439,7 +4783,7 @@ const AdminDashboard = () => {
                         <Search className="absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
                         <input
                           type="text"
-                          placeholder="Search name, mobile, email, address, ID..."
+                          placeholder="Search name, mobile, email, ID..."
                           value={registrationsSearch}
                           onChange={(e) => setRegistrationsSearch(e.target.value)}
                           className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-emerald-500 shadow-xs"
@@ -4455,7 +4799,7 @@ const AdminDashboard = () => {
                             <thead className="bg-slate-50 text-slate-500 text-[11px] uppercase font-bold">
                               <tr>
                                 <th className="px-5 py-3.5">Parking Spot</th>
-                                <th className="px-5 py-3.5">Full Address &amp; City</th>
+                                <th className="px-5 py-3.5">Spot Address &amp; City</th>
                                 <th className="px-5 py-3.5">Owner Name &amp; Mobile</th>
                                 <th className="px-5 py-3.5">Rate &amp; Capacity</th>
                                 <th className="px-5 py-3.5">Created Date &amp; Time</th>
@@ -4536,10 +4880,10 @@ const AdminDashboard = () => {
                                 <th className="px-5 py-3.5">Customer Name &amp; Email</th>
                                 <th className="px-5 py-3.5">Mobile Number</th>
                                 <th className="px-5 py-3.5">User Category</th>
-                                <th className="px-5 py-3.5">Address / Details Entered</th>
                                 <th className="px-5 py-3.5">Unique ID</th>
                                 <th className="px-5 py-3.5">Registration Date &amp; Time</th>
                                 <th className="px-5 py-3.5">Status</th>
+                                <th className="px-5 py-3.5 text-right">Orders &amp; Spots</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100 font-medium">
@@ -4553,32 +4897,26 @@ const AdminDashboard = () => {
                                 filteredRegUsers.map(u => {
                                   const cat = getUserCategoryBadge(u);
                                   const isNew = u.isUnread || sessionUnreadIds.has(String(u._id));
-                                  const addressText = u.address || u.primaryAddress || '';
-                                  const extraDetails = [
+                                  const isOwnerUser = u.role === 'owner';
+                                  const ordersCount = isOwnerUser ? getOwnerOrders(u._id).length : getSeekerOrders(u._id).length;
+                                  const spotsCount = isOwnerUser ? getOwnerSpacesList(u._id).length : 0;
+
+                                  const signupExtras = [
                                     u.organizationName ? `Org: ${u.organizationName}` : '',
-                                    u.landAcres > 0 ? `Land: ${u.landAcres} Acres` : '',
+                                    u.landAcres > 0 ? `${u.landAcres} Acres` : '',
                                     u.fencingType ? `Fencing: ${u.fencingType}` : '',
                                     u.hasSecurityGuards ? '24/7 Guards' : '',
-                                    Array.isArray(u.vehicles) && u.vehicles.length > 0
-                                      ? `Vehicles: ${u.vehicles.map(v => `${v.plateNumber} (${v.vehicleType})`).join(', ')}`
-                                      : '',
-                                    u.driverLicenseNumber ? `DL: ${u.driverLicenseNumber}` : '',
-                                    u.spacesCount > 0 ? `Spots Listed: ${u.spacesCount}` : '',
                                   ].filter(Boolean);
 
                                   return (
-                                    <tr key={u._id} className={`hover:bg-slate-50 transition-colors ${isNew ? 'bg-emerald-50/40' : ''}`}>
+                                    <tr
+                                      key={u._id}
+                                      onClick={() => setSelectedRegUser(u)}
+                                      className={`hover:bg-slate-50 transition-colors cursor-pointer ${isNew ? 'bg-emerald-50/40' : ''}`}
+                                    >
                                       <td className="px-5 py-4">
                                         <div className="flex items-center gap-3">
-                                          {u.profileImage ? (
-                                            <img src={getImageUrl ? getImageUrl(u.profileImage) : u.profileImage} alt={u.name} className="w-10 h-10 rounded-full object-cover border border-slate-200 shrink-0" />
-                                          ) : (
-                                            <div className={`w-10 h-10 rounded-full flex items-center justify-center font-black uppercase text-sm shrink-0 ${
-                                              u.role === 'owner' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'
-                                            }`}>
-                                              {u.name?.charAt(0) || 'U'}
-                                            </div>
-                                          )}
+                                          {getUserAvatar(u)}
                                           <div>
                                             <div className="flex items-center gap-1.5 flex-wrap">
                                               <p className="font-bold text-slate-900">{u.name}</p>
@@ -4600,24 +4938,17 @@ const AdminDashboard = () => {
                                         <span className={`inline-block px-2.5 py-1 rounded-full text-[11px] font-extrabold border whitespace-nowrap ${cat.cls}`}>
                                           {cat.label}
                                         </span>
-                                      </td>
-                                      <td className="px-5 py-4 text-xs text-slate-600 max-w-xs">
-                                        {addressText ? (
-                                          <p className="font-semibold text-slate-800">{addressText}</p>
-                                        ) : (
-                                          <p className="text-slate-400 italic">No address entered</p>
-                                        )}
-                                        {extraDetails.length > 0 && (
-                                          <p className="text-[11px] text-slate-500 mt-1">{extraDetails.join(' • ')}</p>
+                                        {signupExtras.length > 0 && (
+                                          <p className="text-[11px] text-slate-500 mt-1">{signupExtras.join(' • ')}</p>
                                         )}
                                       </td>
                                       <td className="px-5 py-4">
                                         <span className={`px-2.5 py-1 rounded-lg text-xs font-mono font-bold tracking-wider ${
-                                          u.role === 'owner'
+                                          isOwnerUser
                                             ? 'bg-amber-50 text-amber-700 border border-amber-200'
                                             : 'bg-blue-50 text-blue-700 border border-blue-200'
                                         }`}>
-                                          {u.uniqueId || (u.role === 'owner' ? 'OW000000' : 'PS000000')}
+                                          {u.uniqueId || (isOwnerUser ? 'OW000000' : 'PS000000')}
                                         </span>
                                       </td>
                                       <td className="px-5 py-4 text-xs text-slate-700 font-semibold whitespace-nowrap">
@@ -4625,6 +4956,17 @@ const AdminDashboard = () => {
                                       </td>
                                       <td className="px-5 py-4">
                                         <StatusBadge status={u.status} />
+                                      </td>
+                                      <td className="px-5 py-4 text-right whitespace-nowrap">
+                                        <button
+                                          type="button"
+                                          onClick={(e) => { e.stopPropagation(); setSelectedRegUser(u); }}
+                                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-900 text-slate-700 hover:text-white text-[11px] font-extrabold transition-colors cursor-pointer"
+                                        >
+                                          {isOwnerUser
+                                            ? `${spotsCount} Spots • ${ordersCount} Orders →`
+                                            : `${ordersCount} Orders →`}
+                                        </button>
                                       </td>
                                     </tr>
                                   );

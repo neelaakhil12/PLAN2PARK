@@ -415,9 +415,9 @@ router.get('/admin-bookings', protect, adminOnly, async (req, res) => {
     const bookings = await Booking.find()
       .populate({
         path: 'spaceId',
-        populate: { path: 'ownerId', select: 'name email contact' }
+        populate: { path: 'ownerId', select: 'name email contact uniqueId' }
       })
-      .populate('seekerId', 'name email contact profileImage driverLicenseImage')
+      .populate('seekerId', 'name email contact uniqueId profileImage driverLicenseImage')
       .sort({ createdAt: -1 });
     res.json(bookings);
   } catch (error) {
