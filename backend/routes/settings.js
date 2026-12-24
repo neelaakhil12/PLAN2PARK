@@ -6,6 +6,7 @@ const { protect, adminOnly } = require('../middleware/auth');
 const {
   getServiceAreasConfig,
   normalizeCityPayload,
+  suggestIndianCities,
   resolveCityInfo,
   evaluateLocationAccess,
 } = require('../utils/serviceAreas');
@@ -219,6 +220,19 @@ router.put('/service-areas', protect, adminOnly, async (req, res) => {
     });
   } catch (err) {
     res.status(500).json({ message: err.message });
+  }
+});
+
+// @desc    Autocomplete city suggestions across India (Rapido-style search dropdown)
+// @route   GET /api/settings/service-areas/suggest?q=...
+// @access  Private (Admin)
+router.get('/service-areas/suggest', protect, adminOnly, async (req, res) => {
+  try {
+    const q = String(req.query.q || '').trim();
+    const suggestions = await suggestIndianCities(q);
+    res.json({ suggestions });
+  } catch (err) {
+    res.status(500).json({ suggestions: [], message: err.message });
   }
 });
 

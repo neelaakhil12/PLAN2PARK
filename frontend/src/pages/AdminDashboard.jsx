@@ -180,11 +180,17 @@ const AdminDashboard = () => {
       { id: 'hyderabad', name: 'Hyderabad', state: 'Telangana', lat: 17.385044, lng: 78.486671, radiusKm: 45, isActive: true },
     ],
     presets: [],
+    directory: [],
   });
   const [savingServiceAreas, setSavingServiceAreas] = useState(false);
   const [serviceAreasSuccess, setServiceAreasSuccess] = useState(false);
   const [newCityQuery, setNewCityQuery] = useState('');
   const [resolvingCity, setResolvingCity] = useState(false);
+  const [citySuggestions, setCitySuggestions] = useState([]);
+  const [loadingCitySuggestions, setLoadingCitySuggestions] = useState(false);
+  const [showCitySuggestions, setShowCitySuggestions] = useState(false);
+  const [addedCityNotice, setAddedCityNotice] = useState('');
+  const citySearchRef = useRef(null);
   const [serviceWaitlist, setServiceWaitlist] = useState({ entries: [], cityCounts: {} });
 
   // New Registrations tab & unread badge state
@@ -266,6 +272,7 @@ const AdminDashboard = () => {
           strictPreLoginBlock: data.strictPreLoginBlock !== false,
           cities: Array.isArray(data.cities) ? data.cities : prev.cities,
           presets: Array.isArray(data.presets) ? data.presets : prev.presets,
+          directory: Array.isArray(data.directory) ? data.directory : prev.directory,
         }));
       }
       const wRes = await fetch(`${API_URL}/settings/service-waitlist`, {
@@ -278,6 +285,69 @@ const AdminDashboard = () => {
       console.error('Fetch service areas error:', e);
     }
   };
+
+  // Rapido-style instant + backend city autocomplete suggestions
+  useEffect(() => {
+    const q = newCityQuery.trim();
+    if (!q) {
+      setCitySuggestions([]);
+      setLoadingCitySuggestions(false);
+      return;
+    }
+
+    // 1. Instant 0ms local directory match
+    const lower = q.toLowerCase();
+    const pool = (serviceAreas.directory && serviceAreas.directory.length > 0)
+      ? serviceAreas.directory
+      : (serviceAreas.presets || []);
+    const starts = pool.filter(c => c.name?.toLowerCase().startsWith(lower));
+    const contains = pool.filter(
+      c => !c.name?.toLowerCase().startsWith(lower) &&
+           (c.name?.toLowerCase().includes(lower) || (c.state || '').toLowerCase().includes(lower))
+    );
+    const localMatches = [...starts, ...contains].slice(0, 8);
+    if (localMatches.length > 0) {
+      setCitySuggestions(localMatches);
+    }
+
+    // 2. Live backend autocomplete query (for any town/city across India)
+    let cancelled = false;
+    setLoadingCitySuggestions(true);
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(
+          `${API_URL}/settings/service-areas/suggest?q=${encodeURIComponent(q)}`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        if (res.ok && !cancelled) {
+          const data = await res.json();
+          if (Array.isArray(data.suggestions) && data.suggestions.length > 0) {
+            setCitySuggestions(data.suggestions);
+          }
+        }
+      } catch (err) {
+        // Ignore network abort
+      } finally {
+        if (!cancelled) setLoadingCitySuggestions(false);
+      }
+    }, 200);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [newCityQuery, serviceAreas.directory, serviceAreas.presets, API_URL, token]);
+
+  // Close city dropdown when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (citySearchRef.current && !citySearchRef.current.contains(e.target)) {
+        setShowCitySuggestions(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   const handleSaveServiceAreas = async (e) => {
     if (e) e.preventDefault();
@@ -327,10 +397,28 @@ const AdminDashboard = () => {
         cities: [...prev.cities, { ...preset, isActive: true }],
       };
     });
+    setAddedCityNotice(`✓ "${preset.name}" added & enabled! Adjust radius if needed and click "Save City & Geofencing Settings" below.`);
+    setTimeout(() => setAddedCityNotice(''), 6000);
+  };
+
+  const handleSelectCitySuggestion = (suggestion) => {
+    handleAddPresetCity(suggestion);
+    setNewCityQuery('');
+    setCitySuggestions([]);
+    setShowCitySuggestions(false);
   };
 
   const handleFindAndAddCity = async () => {
     if (!newCityQuery.trim()) return;
+    // If there is an exact/top live suggestion already loaded, add it right away
+    const exactSugg = citySuggestions.find(
+      s => s.name?.toLowerCase() === newCityQuery.trim().toLowerCase()
+    );
+    if (exactSugg) {
+      handleSelectCitySuggestion(exactSugg);
+      return;
+    }
+
     setResolvingCity(true);
     try {
       const res = await fetch(`${API_URL}/settings/service-areas/resolve-city`, {
@@ -348,6 +436,8 @@ const AdminDashboard = () => {
       }
       handleAddPresetCity(data);
       setNewCityQuery('');
+      setCitySuggestions([]);
+      setShowCitySuggestions(false);
     } catch (err) {
       alert('Failed to find city: ' + err.message);
     } finally {
@@ -2107,23 +2197,122 @@ const AdminDashboard = () => {
                             </div>
                           </div>
 
-                          {/* Custom City Search */}
-                          <div className="flex flex-col sm:flex-row gap-2">
-                            <input
-                              type="text"
-                              value={newCityQuery}
-                              onChange={(e) => setNewCityQuery(e.target.value)}
-                              placeholder="Type any city name to add (e.g. Guntur, Karimnagar, Mysore)..."
-                              className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-800 focus:outline-none focus:border-indigo-500"
-                            />
-                            <button
-                              type="button"
-                              onClick={handleFindAndAddCity}
-                              disabled={resolvingCity || !newCityQuery.trim()}
-                              className="bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-extrabold px-5 py-2.5 rounded-xl text-xs cursor-pointer shrink-0"
-                            >
-                              {resolvingCity ? 'Finding City...' : '+ Find & Add City'}
-                            </button>
+                          {/* Custom City Search with Rapido-style Autocomplete Suggestions */}
+                          <div className="space-y-2 relative" ref={citySearchRef}>
+                            <label className="text-xs font-black text-slate-700 uppercase tracking-wider">
+                              🔍 Search &amp; Select Any City / Town in India (Live Suggestions)
+                            </label>
+                            <div className="flex flex-col sm:flex-row gap-2">
+                              <div className="relative flex-1">
+                                <Search className="absolute left-3.5 top-3 h-4 w-4 text-slate-400 pointer-events-none" />
+                                <input
+                                  type="text"
+                                  value={newCityQuery}
+                                  onFocus={() => setShowCitySuggestions(true)}
+                                  onChange={(e) => {
+                                    setNewCityQuery(e.target.value);
+                                    setShowCitySuggestions(true);
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      if (citySuggestions.length > 0) {
+                                        handleSelectCitySuggestion(citySuggestions[0]);
+                                      } else {
+                                        handleFindAndAddCity();
+                                      }
+                                    }
+                                  }}
+                                  placeholder="Type any city name (e.g. Kurnool, Nandyal, Guntur, Karimnagar)..."
+                                  className="w-full pl-10 pr-9 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-800 focus:bg-white focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 transition-all"
+                                />
+                                {newCityQuery && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setNewCityQuery('');
+                                      setCitySuggestions([]);
+                                    }}
+                                    className="absolute right-3 top-2.5 p-0.5 rounded-md text-slate-400 hover:text-slate-700 cursor-pointer"
+                                    title="Clear search"
+                                  >
+                                    <X className="h-4 w-4" />
+                                  </button>
+                                )}
+
+                                {/* Rapido-style Suggestions Dropdown */}
+                                {showCitySuggestions && newCityQuery.trim().length > 0 && (
+                                  <div className="absolute left-0 right-0 top-full mt-1.5 bg-white border border-slate-200 rounded-2xl shadow-2xl z-40 overflow-hidden max-h-72 overflow-y-auto">
+                                    {loadingCitySuggestions && citySuggestions.length === 0 ? (
+                                      <div className="px-4 py-3 text-xs font-bold text-slate-500 flex items-center gap-2">
+                                        <RefreshCw className="h-3.5 w-3.5 animate-spin text-indigo-500" />
+                                        Searching cities across India...
+                                      </div>
+                                    ) : citySuggestions.length === 0 ? (
+                                      <div className="px-4 py-3 text-xs text-slate-500">
+                                        No preset matches. Click <strong>&quot;+ Find &amp; Add City&quot;</strong> to locate &quot;{newCityQuery}&quot;.
+                                      </div>
+                                    ) : (
+                                      <div className="divide-y divide-slate-100">
+                                        {citySuggestions.map((sugg, sIdx) => {
+                                          const alreadyConfigured = serviceAreas.cities.some(
+                                            c => c.id === sugg.id || c.name.toLowerCase() === sugg.name.toLowerCase()
+                                          );
+                                          return (
+                                            <button
+                                              key={`${sugg.id || sugg.name}-${sIdx}`}
+                                              type="button"
+                                              onClick={() => handleSelectCitySuggestion(sugg)}
+                                              className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-indigo-50/70 transition-colors cursor-pointer group"
+                                            >
+                                              <div className="flex items-center gap-3 min-w-0">
+                                                <div className="h-8 w-8 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center shrink-0 group-hover:bg-emerald-600 group-hover:text-white transition-colors">
+                                                  <MapPin className="h-4 w-4" />
+                                                </div>
+                                                <div className="min-w-0">
+                                                  <p className="text-sm font-black text-slate-900 truncate">
+                                                    {sugg.name}
+                                                    {sugg.state ? (
+                                                      <span className="font-semibold text-slate-500 text-xs ml-1.5">
+                                                        • {sugg.state}
+                                                      </span>
+                                                    ) : null}
+                                                  </p>
+                                                  <p className="text-[11px] text-slate-400 font-mono">
+                                                    {Number(sugg.lat).toFixed(4)}, {Number(sugg.lng).toFixed(4)} • Default radius: {sugg.radiusKm || 25} km
+                                                  </p>
+                                                </div>
+                                              </div>
+                                              <span className={`shrink-0 px-3 py-1 rounded-xl text-[11px] font-black ${
+                                                alreadyConfigured
+                                                  ? 'bg-emerald-100 text-emerald-700'
+                                                  : 'bg-slate-900 text-white group-hover:bg-indigo-600'
+                                              }`}>
+                                                {alreadyConfigured ? '✓ Enable City' : '+ Select City'}
+                                              </span>
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={handleFindAndAddCity}
+                                disabled={resolvingCity || !newCityQuery.trim()}
+                                className="bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-extrabold px-5 py-2.5 rounded-xl text-xs cursor-pointer shrink-0"
+                              >
+                                {resolvingCity ? 'Finding City...' : '+ Find & Add City'}
+                              </button>
+                            </div>
+
+                            {addedCityNotice && (
+                              <div className="px-4 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-extrabold flex items-center justify-between gap-2 animate-fadeIn">
+                                <span>{addedCityNotice}</span>
+                              </div>
+                            )}
                           </div>
 
                           {/* Configured Cities Table/List */}
@@ -2180,7 +2369,7 @@ const AdminDashboard = () => {
 
                                   {/* Quick Radius chips */}
                                   <div className="flex items-center gap-1">
-                                    {[25, 45, 60].map(r => (
+                                    {[15, 25, 45, 60].map(r => (
                                       <button
                                         key={r}
                                         type="button"
