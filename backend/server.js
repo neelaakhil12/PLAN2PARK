@@ -80,7 +80,9 @@ const seedAdmin = async () => {
   }
 };
 
-// Auto-complete expired bookings & dispatch 15-min pre-expiry reminders every 60 seconds
+// Auto-complete expired bookings & dispatch tier-based pre-expiry reminders every 30 seconds
+// - 1-Day / Long Bookings (daily/weekly/monthly or >= 24h): 2 hours before & 1 hour before expiry
+// - 1-Hour / Short Bookings (< 24h): 10 minutes before expiry
 const autoCompleteExpiredBookings = async () => {
   try {
     const Booking = require('./models/Booking');
@@ -90,7 +92,7 @@ const autoCompleteExpiredBookings = async () => {
     const { sendPushNotification } = require('./utils/pushNotifier');
 
     const now = new Date();
-    const fifteenMinsLater = new Date(now.getTime() + 15 * 60 * 1000);
+    const twoHoursLater = new Date(now.getTime() + 2 * 60 * 60 * 1000);
 
     const formatDurationLabel = (b) => {
       if (b.bookingType === 'daily') return '1-Day';
@@ -100,15 +102,47 @@ const autoCompleteExpiredBookings = async () => {
       return hrs >= 24 && hrs % 24 === 0 ? `${hrs / 24}-Day` : `${hrs}-hour`;
     };
 
-    // 1. Pre-Expiry Reminder (~15 minutes before endTime) -> In-App + Status Bar Push
-    const expiringSoonBookings = await Booking.find({
+    const dispatchSeekerReminder = async (booking, space, title, message) => {
+      if (!booking.seekerId) return;
+      const spaceTitle = space?.title || space?.address || 'your parking spot';
+      await Notification.create({
+        userId: booking.seekerId,
+        targetRole: 'seeker',
+        type: 'booking_expiry',
+        title,
+        message,
+        data: {
+          bookingId: booking._id,
+          spaceId: booking.spaceId,
+          spaceTitle,
+          slot: booking.slotId || '',
+          expiresAt: booking.endTime,
+        },
+      });
+
+      const seeker = await User.findById(booking.seekerId);
+      if (seeker && seeker.pushToken) {
+        sendPushNotification(seeker.pushToken, title, message, {
+          screen: 'Bookings',
+          bookingId: booking._id,
+        });
+      }
+    };
+
+    // 1. Pre-Expiry Reminders for active bookings ending within the next 2 hours
+    const upcomingExpiryBookings = await Booking.find({
       status: { $in: ['paid', 'checked_in'] },
-      expiryReminderSent: { $ne: true },
-      endTime: { $gt: now, $lte: fifteenMinsLater },
+      endTime: { $gt: now, $lte: twoHoursLater },
     });
 
-    for (const booking of expiringSoonBookings) {
+    for (const booking of upcomingExpiryBookings) {
       try {
+        const remainingMs = new Date(booking.endTime).getTime() - now.getTime();
+        const remainingMins = remainingMs / (60 * 1000);
+        const totalHrs = Number(booking.hours) || 1;
+        const isLongBooking =
+          ['daily', 'weekly', 'monthly'].includes(booking.bookingType) || totalHrs >= 24;
+
         const space = await ParkingSpace.findById(booking.spaceId);
         const spaceTitle = space?.title || space?.address || 'your parking spot';
         const endFormatted = new Date(booking.endTime).toLocaleTimeString('en-IN', {
@@ -117,36 +151,62 @@ const autoCompleteExpiredBookings = async () => {
           minute: '2-digit',
           hour12: true,
         });
-        const reminderTitle = '⚠️ Parking Time Ending Soon';
-        const reminderMsg = `Your ${formatDurationLabel(booking)} parking at ${spaceTitle} (Slot ${booking.slotId || 'Reserved'}) ends at ${endFormatted}. Please check out on time or extend your booking.`;
 
-        if (booking.seekerId) {
-          await Notification.create({
-            userId: booking.seekerId,
-            targetRole: 'seeker',
-            type: 'booking_expiry',
-            title: reminderTitle,
-            message: reminderMsg,
-            data: {
-              bookingId: booking._id,
-              spaceId: booking.spaceId,
-              spaceTitle,
-              slot: booking.slotId || '',
-              expiresAt: booking.endTime,
-            },
-          });
+        let bookingModified = false;
 
-          const seeker = await User.findById(booking.seekerId);
-          if (seeker && seeker.pushToken) {
-            sendPushNotification(seeker.pushToken, reminderTitle, reminderMsg, {
-              screen: 'Bookings',
-              bookingId: booking._id,
-            });
+        if (isLongBooking) {
+          // 1-Day / Long Booking -> 2 Hours before AND 1 Hour before expiry
+          if (remainingMins <= 120 && remainingMins > 60 && !booking.twoHourReminderSent) {
+            await dispatchSeekerReminder(
+              booking,
+              space,
+              '⏳ 2 Hours Left — Parking Expiring Soon',
+              `Your ${formatDurationLabel(booking)} parking at ${spaceTitle} (Slot ${booking.slotId || 'Reserved'}) ends in 2 hours at ${endFormatted}. Plan your departure or extend your pass in the app.`
+            );
+            booking.twoHourReminderSent = true;
+            bookingModified = true;
+          }
+
+          if (remainingMins <= 60 && !booking.oneHourReminderSent) {
+            await dispatchSeekerReminder(
+              booking,
+              space,
+              '⚠️ 1 Hour Left — Parking Expiring Soon',
+              `Reminder: Your ${formatDurationLabel(booking)} parking at ${spaceTitle} (Slot ${booking.slotId || 'Reserved'}) expires in 1 hour at ${endFormatted}. Check out on time or extend now.`
+            );
+            booking.oneHourReminderSent = true;
+            booking.twoHourReminderSent = true;
+            bookingModified = true;
+          }
+        } else {
+          // Hourly / Short Booking (< 24h) -> 10 Minutes before expiry (plus optional 1h alert if >= 3h booking)
+          if (totalHrs >= 3 && remainingMins <= 60 && remainingMins > 15 && !booking.oneHourReminderSent) {
+            await dispatchSeekerReminder(
+              booking,
+              space,
+              '⏳ 1 Hour Left — Parking Expiring Soon',
+              `Your ${formatDurationLabel(booking)} parking at ${spaceTitle} (Slot ${booking.slotId || 'Reserved'}) ends in 1 hour at ${endFormatted}.`
+            );
+            booking.oneHourReminderSent = true;
+            bookingModified = true;
+          }
+
+          if (remainingMins <= 10 && !booking.tenMinReminderSent && !booking.expiryReminderSent) {
+            await dispatchSeekerReminder(
+              booking,
+              space,
+              '⚠️ 10 Minutes Left — Parking Expiring Soon!',
+              `Hurry! Your ${formatDurationLabel(booking)} parking at ${spaceTitle} (Slot ${booking.slotId || 'Reserved'}) expires in 10 minutes at ${endFormatted}. Please move your vehicle or extend time.`
+            );
+            booking.tenMinReminderSent = true;
+            booking.expiryReminderSent = true;
+            bookingModified = true;
           }
         }
 
-        booking.expiryReminderSent = true;
-        await booking.save();
+        if (bookingModified) {
+          await booking.save();
+        }
       } catch (remErr) {
         console.warn('[Pre-Expiry Reminder] Error:', remErr.message);
       }
@@ -257,7 +317,7 @@ const autoCompleteExpiredBookings = async () => {
 
 setTimeout(seedAdmin, 3000);
 setTimeout(autoCompleteExpiredBookings, 5000);
-setInterval(autoCompleteExpiredBookings, 60000);
+setInterval(autoCompleteExpiredBookings, 30000);
 
 
 // Global error handler

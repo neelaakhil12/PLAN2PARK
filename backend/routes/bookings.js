@@ -1463,6 +1463,10 @@ router.post('/:id/extend-verify', protect, seekerOnly, async (req, res) => {
     booking.ownerEarnings = Number(((booking.ownerEarnings || 0) + additionalOwnerEarning).toFixed(2));
     booking.adminCommission = Number(((booking.adminCommission || 0) + additionalCommission).toFixed(2));
     booking.transactionReference = razorpay_payment_id || booking.transactionReference;
+    booking.expiryReminderSent = false;
+    booking.twoHourReminderSent = false;
+    booking.oneHourReminderSent = false;
+    booking.tenMinReminderSent = false;
 
     await booking.save();
 
@@ -1572,6 +1576,10 @@ router.post('/:id/extend', protect, seekerOnly, async (req, res) => {
     booking.endTime = extensionEndTime;
     booking.ownerEarnings = Number(((booking.ownerEarnings || 0) + additionalOwnerEarning).toFixed(2));
     booking.adminCommission = Number(((booking.adminCommission || 0) + additionalCommission).toFixed(2));
+    booking.expiryReminderSent = false;
+    booking.twoHourReminderSent = false;
+    booking.oneHourReminderSent = false;
+    booking.tenMinReminderSent = false;
     await booking.save();
 
     // Credit additional net earnings to space owner's wallet

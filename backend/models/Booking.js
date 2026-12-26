@@ -122,6 +122,18 @@ const bookingSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    twoHourReminderSent: {
+      type: Boolean,
+      default: false,
+    },
+    oneHourReminderSent: {
+      type: Boolean,
+      default: false,
+    },
+    tenMinReminderSent: {
+      type: Boolean,
+      default: false,
+    },
   },
   {
     timestamps: true,
