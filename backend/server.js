@@ -80,19 +80,82 @@ const seedAdmin = async () => {
   }
 };
 
-// Auto-complete expired bookings every 60 seconds and release slots
+// Auto-complete expired bookings & dispatch 15-min pre-expiry reminders every 60 seconds
 const autoCompleteExpiredBookings = async () => {
   try {
     const Booking = require('./models/Booking');
     const ParkingSpace = require('./models/ParkingSpace');
+    const Notification = require('./models/Notification');
     const User = require('./models/User');
     const { sendPushNotification } = require('./utils/pushNotifier');
 
     const now = new Date();
-    // Find all active/checked-in/paid bookings that reached or exceeded their booked endTime
+    const fifteenMinsLater = new Date(now.getTime() + 15 * 60 * 1000);
+
+    const formatDurationLabel = (b) => {
+      if (b.bookingType === 'daily') return '1-Day';
+      if (b.bookingType === 'weekly') return '1-Week';
+      if (b.bookingType === 'monthly') return '1-Month';
+      const hrs = Number(b.hours) || 1;
+      return hrs >= 24 && hrs % 24 === 0 ? `${hrs / 24}-Day` : `${hrs}-hour`;
+    };
+
+    // 1. Pre-Expiry Reminder (~15 minutes before endTime) -> In-App + Status Bar Push
+    const expiringSoonBookings = await Booking.find({
+      status: { $in: ['paid', 'checked_in'] },
+      expiryReminderSent: { $ne: true },
+      endTime: { $gt: now, $lte: fifteenMinsLater },
+    });
+
+    for (const booking of expiringSoonBookings) {
+      try {
+        const space = await ParkingSpace.findById(booking.spaceId);
+        const spaceTitle = space?.title || space?.address || 'your parking spot';
+        const endFormatted = new Date(booking.endTime).toLocaleTimeString('en-IN', {
+          timeZone: 'Asia/Kolkata',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: true,
+        });
+        const reminderTitle = '⚠️ Parking Time Ending Soon';
+        const reminderMsg = `Your ${formatDurationLabel(booking)} parking at ${spaceTitle} (Slot ${booking.slotId || 'Reserved'}) ends at ${endFormatted}. Please check out on time or extend your booking.`;
+
+        if (booking.seekerId) {
+          await Notification.create({
+            userId: booking.seekerId,
+            targetRole: 'seeker',
+            type: 'booking_expiry',
+            title: reminderTitle,
+            message: reminderMsg,
+            data: {
+              bookingId: booking._id,
+              spaceId: booking.spaceId,
+              spaceTitle,
+              slot: booking.slotId || '',
+              expiresAt: booking.endTime,
+            },
+          });
+
+          const seeker = await User.findById(booking.seekerId);
+          if (seeker && seeker.pushToken) {
+            sendPushNotification(seeker.pushToken, reminderTitle, reminderMsg, {
+              screen: 'Bookings',
+              bookingId: booking._id,
+            });
+          }
+        }
+
+        booking.expiryReminderSent = true;
+        await booking.save();
+      } catch (remErr) {
+        console.warn('[Pre-Expiry Reminder] Error:', remErr.message);
+      }
+    }
+
+    // 2. Find all active/checked-in/paid bookings that reached or exceeded their booked endTime
     const expiredBookings = await Booking.find({
       status: { $in: ['paid', 'checked_in'] },
-      endTime: { $lte: now }
+      endTime: { $lte: now },
     });
 
     if (expiredBookings.length > 0) {
@@ -104,11 +167,12 @@ const autoCompleteExpiredBookings = async () => {
         await booking.save();
 
         // Release the slot in the parking space so it becomes available for new drivers
-        if (booking.spaceId && booking.slotId) {
+        let space = null;
+        if (booking.spaceId) {
           try {
-            const space = await ParkingSpace.findById(booking.spaceId);
-            if (space && space.slots) {
-              const slot = space.slots.find(s => s.slotId === booking.slotId);
+            space = await ParkingSpace.findById(booking.spaceId);
+            if (space && space.slots && booking.slotId) {
+              const slot = space.slots.find((s) => s.slotId === booking.slotId);
               if (slot) {
                 slot.isAvailable = true;
                 await space.save();
@@ -119,32 +183,68 @@ const autoCompleteExpiredBookings = async () => {
           }
         }
 
-        // Notify Seeker and Space Owner
+        const spaceTitle = space?.title || space?.address || 'your parking spot';
+        const durationLabel = formatDurationLabel(booking);
+
+        // Notify Seeker & Space Owner (Both In-App DB Notification + External Status Bar FCM Push)
         try {
-          const seeker = await User.findById(booking.seekerId);
-          if (seeker && seeker.pushToken) {
-            sendPushNotification(
-              seeker.pushToken,
-              '⏱️ Parking Session Completed',
-              `Your ${booking.hours || 1}-hour booking for slot ${booking.slotId || ''} has ended. Thank you for parking with PlanToPark!`,
-              { screen: 'Bookings', bookingId: booking._id }
-            );
+          if (booking.seekerId) {
+            const seekerTitle = '⏱️ Parking Session Completed';
+            const seekerMsg = `Your ${durationLabel} booking at ${spaceTitle} (Slot ${booking.slotId || 'Reserved'}) has ended. Thank you for parking with PlanToPark!`;
+
+            await Notification.create({
+              userId: booking.seekerId,
+              targetRole: 'seeker',
+              type: 'booking_expiry',
+              title: seekerTitle,
+              message: seekerMsg,
+              data: {
+                bookingId: booking._id,
+                spaceId: booking.spaceId,
+                spaceTitle,
+                slot: booking.slotId || '',
+                expiresAt: booking.endTime,
+              },
+            });
+
+            const seeker = await User.findById(booking.seekerId);
+            if (seeker && seeker.pushToken) {
+              sendPushNotification(seeker.pushToken, seekerTitle, seekerMsg, {
+                screen: 'Notifications',
+                bookingId: booking._id,
+              });
+            }
           }
 
-          const space = await ParkingSpace.findById(booking.spaceId);
           if (space && space.ownerId) {
+            const ownerTitle = '🅿️ Slot Released';
+            const ownerMsg = `${durationLabel} booking for slot ${booking.slotId || ''} at ${spaceTitle} has ended. Slot is now available for new bookings.`;
+
+            await Notification.create({
+              userId: space.ownerId,
+              targetRole: 'owner',
+              type: 'booking_completed',
+              title: ownerTitle,
+              message: ownerMsg,
+              data: {
+                bookingId: booking._id,
+                spaceId: booking.spaceId,
+                spaceTitle,
+                slot: booking.slotId || '',
+                expiresAt: booking.endTime,
+              },
+            });
+
             const owner = await User.findById(space.ownerId);
             if (owner && owner.pushToken) {
-              sendPushNotification(
-                owner.pushToken,
-                '🅿️ Slot Released',
-                `Booking duration for slot ${booking.slotId || ''} at ${space.title || 'your spot'} has ended. Slot is now available for new bookings.`,
-                { screen: 'Orders', bookingId: booking._id }
-              );
+              sendPushNotification(owner.pushToken, ownerTitle, ownerMsg, {
+                screen: 'Notifications',
+                bookingId: booking._id,
+              });
             }
           }
         } catch (notifErr) {
-          // non-critical notification error
+          console.warn('[Auto-Complete Notification Error]:', notifErr.message);
         }
       }
 

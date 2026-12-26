@@ -94,7 +94,7 @@ export async function registerForPushNotificationsAsync(authToken) {
     const projectId =
       Constants?.expoConfig?.extra?.eas?.projectId ??
       Constants?.easConfig?.projectId ??
-      '503958ef-bf1d-4ed5-93b2-5d0fb8bddc7c';
+      'd1facc8c-c91c-477a-9092-5011a9473034';
 
     const tokenData = await Notifications.getExpoPushTokenAsync({
       projectId,

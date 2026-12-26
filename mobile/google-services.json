@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "86045383407",
+    "project_id": "plantopark-722b8",
+    "storage_bucket": "plantopark-722b8.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:86045383407:android:043cca14d9da15fa5ed91a",
+        "android_client_info": {
+          "package_name": "com.plantopark.seeker"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyApNiRRJQfHScCc4UPwrqo5qgQXbfJ-Io8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

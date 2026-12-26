@@ -118,6 +118,10 @@ const bookingSchema = new mongoose.Schema(
       type: String,
       default: 'full',
     },
+    expiryReminderSent: {
+      type: Boolean,
+      default: false,
+    },
   },
   {
     timestamps: true,

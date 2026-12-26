@@ -7,7 +7,7 @@
       "plantopark-seeker",
       "plantopark-owner"
     ],
-    "version": "1.0.7",
+    "version": "1.0.8",
     "orientation": "portrait",
     "runtimeVersion": {
       "policy": "appVersion"
@@ -37,7 +37,8 @@
         "backgroundColor": "#0f172a"
       },
       "package": "com.plantopark.seeker",
-      "versionCode": 19,
+      "googleServicesFile": "./google-services.json",
+      "versionCode": 20,
       "permissions": [
         "android.permission.ACCESS_FINE_LOCATION",
         "android.permission.ACCESS_COARSE_LOCATION",
