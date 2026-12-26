@@ -16,6 +16,7 @@ web-build/
 # Private Keys & Archives
 *.pem
 *.key
+*-firebase-adminsdk-*.json
 *.zip
 *.tar.gz
 .env
